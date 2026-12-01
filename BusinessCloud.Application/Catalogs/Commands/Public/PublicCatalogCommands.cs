@@ -77,6 +77,7 @@ public class CreatePublicOrderHandler(
                     || variant.Product is null
                     || variant.Product.IsDeleted
                     || variant.Product.Status == CatProductStatus.Hidden
+                    || variant.Product.Price == CatProduct.ReservedPrice
                     || (variant.Product.CategoryId is { } categoryId && !categories.Contains(categoryId)))
                 {
                     throw new ArgumentException("Uno de los productos del pedido ya no está disponible. Actualiza tu carrito.");
@@ -220,14 +221,11 @@ public class CreatePublicInterestHandler(ICatalogsDbContext db, IIdentityDbConte
         var tenantId = settings.TenantId;
 
         var categoryIds = await PublicCatalogData.VisibleCategoryIdsAsync(db, tenantId, ct);
-        var product = await db.Products.IgnoreQueryFilters()
+        var product = await PublicCatalogData.VisibleProducts(db, tenantId, categoryIds)
             .Include(p => p.Variants)
-            .FirstOrDefaultAsync(p => p.Id == input.ProductId && p.TenantId == tenantId
-                && !p.IsDeleted && p.Status != CatProductStatus.Hidden, ct)
+            .FirstOrDefaultAsync(p => p.Id == input.ProductId, ct)
             ?? throw new KeyNotFoundException("El producto no está disponible.");
 
-        if (product.CategoryId is { } categoryId && !categoryIds.Contains(categoryId))
-            throw new KeyNotFoundException("El producto no está disponible.");
         if (!product.IsSoldOut)
             throw new ArgumentException("Este producto tiene existencia; puedes agregarlo al carrito.");
 

@@ -65,7 +65,9 @@ public static class CatalogText
     }
 
     public static string DefaultDisclaimer(string publicName) =>
-        $"Tu pedido será enviado a {publicName}. Verificarán existencia al recibirlo y te confirmarán disponibilidad y total final.";
+        $"Tu pedido será enviado a {publicName}. Antes de pagar, la tienda confirmará la disponibilidad y el importe total de tu pedido. "
+        + "Si detectamos un posible error de precio, te lo informaremos para aclararlo contigo antes de continuar. "
+        + "Enviar el pedido no realiza ningún cobro. Este aviso no limita tus derechos como consumidor.";
 }
 
 /// <summary>Crea la configuración del catálogo la primera vez (slug generado del nombre de la empresa).</summary>

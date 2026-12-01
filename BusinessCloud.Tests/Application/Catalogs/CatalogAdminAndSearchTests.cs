@@ -1,5 +1,6 @@
 using BusinessCloud.Application.Catalogs.Commands.Categories;
 using BusinessCloud.Application.Catalogs.Commands.Products;
+using BusinessCloud.Application.Catalogs.Commands.Public;
 using BusinessCloud.Application.Catalogs.Commands.Settings;
 using BusinessCloud.Application.Catalogs.Common;
 using BusinessCloud.Application.Catalogs.Dtos;
@@ -33,12 +34,12 @@ public class CatalogAdminAndSearchTests
     }
 
     private static ProductInput Product(string name, int? categoryId = null, string status = "Active", int stock = 3,
-        decimal? discountPrice = null) => new()
+        decimal? discountPrice = null, decimal price = 50m) => new()
     {
         Name = name,
         Description = $"Descripción de {name}",
         CategoryId = categoryId,
-        Price = 50,
+        Price = price,
         DiscountPrice = discountPrice,
         Status = status,
         Variants = [new VariantInput { Size = "M", Stock = stock }],
@@ -561,6 +562,98 @@ public class CatalogAdminAndSearchTests
     }
 
     // ---------- Interés en agotados ----------
+
+    [Theory]
+    [InlineData("Active")]
+    [InlineData("SoldOut")]
+    public async Task Precio_de_reserva_se_oculta_solo_en_publico_y_reaparece_al_corregirlo(string status)
+    {
+        var (db, identity) = await SeedCatalogAsync();
+        using var _ = db; using var __ = identity;
+        var user = CatalogsContextFactory.CurrentUser();
+        var categoryHandler = new CreateCategoryHandler(db, user);
+        var parent = await categoryHandler.Handle(
+            new CreateCategoryCommand(new CategoryInput { Name = "PERFUMES" }), default);
+        var child = await categoryHandler.Handle(
+            new CreateCategoryCommand(new CategoryInput { Name = "DECANTS", ParentId = parent.Id }), default);
+        var input = Product("A Decant reservado", child.Id, status, stock: 30, price: 1m);
+        input.IsFeatured = true;
+        var reserved = await new CreateProductHandler(db, user).Handle(new CreateProductCommand(input), default);
+        var visible = await db.Products.SingleAsync(p => p.Name == "Blusa floral");
+        visible.IsFeatured = true;
+        await db.SaveChangesAsync();
+
+        var products = new GetPublicProductsHandler(db, identity);
+        var page = await products.Handle(new GetPublicProductsQuery(Slug, null, null, null, 1, 1), default);
+        Assert.Equal(3, page.Total);
+        Assert.Equal("Blusa floral", Assert.Single(page.Items).Name);
+        var search = await products.Handle(new GetPublicProductsQuery(Slug, "reservado", null, null, 1, 24), default);
+        Assert.Equal(0, search.Total);
+        Assert.Empty(search.Items);
+        foreach (var categoryId in new[] { parent.Id, child.Id })
+        {
+            var filtered = await products.Handle(new GetPublicProductsQuery(Slug, null, categoryId, null, 1, 24), default);
+            Assert.Equal(0, filtered.Total);
+            Assert.Empty(filtered.Items);
+        }
+        var featured = await new GetPublicFeaturedHandler(db, identity).Handle(new GetPublicFeaturedQuery(Slug), default);
+        Assert.Equal(visible.Id, Assert.Single(featured).Id);
+        var categories = await new GetPublicCategoriesHandler(db, identity).Handle(new GetPublicCategoriesQuery(Slug), default);
+        Assert.DoesNotContain(categories, c => c.Id == parent.Id);
+        await Assert.ThrowsAsync<KeyNotFoundException>(() =>
+            new GetPublicProductHandler(db, identity).Handle(new GetPublicProductQuery(Slug, reserved.Id), default));
+
+        var adminList = await new GetProductsHandler(db, user)
+            .Handle(new GetProductsQuery(null, null, null, null, 1, 100), default);
+        Assert.Contains(adminList.Items, p => p.Id == reserved.Id && p.Price == 1m && p.Status == status);
+        var adminDetail = await new GetProductHandler(db, user).Handle(new GetProductQuery(reserved.Id), default);
+        Assert.Equal(30, Assert.Single(adminDetail.Variants).Stock);
+
+        input.Price = 230m;
+        input.Variants[0].Id = reserved.Variants[0].Id;
+        await new UpdateProductHandler(db, user).Handle(new UpdateProductCommand(reserved.Id, input), default);
+        var restored = await new GetPublicProductHandler(db, identity)
+            .Handle(new GetPublicProductQuery(Slug, reserved.Id), default);
+        Assert.Equal(230m, restored.Price);
+        Assert.Equal(30, Assert.Single(restored.Variants).Stock);
+    }
+
+    [Theory]
+    [InlineData(0d, null)]
+    [InlineData(0.99d, null)]
+    [InlineData(1.01d, null)]
+    [InlineData(50d, 1d)]
+    public async Task Reserva_solo_aplica_a_precio_normal_exactamente_un_peso(double price, double? discount)
+    {
+        using var db = CatalogsContextFactory.Create();
+        using var identity = await SeedIdentityAsync((Tenant, "Mi Tienda"));
+        var settings = await CatalogSettingsProvider.GetOrCreateAsync(db, identity, Tenant, default);
+        var input = Product("Decant", price: Convert.ToDecimal(price),
+            discountPrice: discount is { } value ? Convert.ToDecimal(value) : null);
+        var created = await new CreateProductHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new CreateProductCommand(input), default);
+
+        var result = await new GetPublicProductsHandler(db, identity)
+            .Handle(new GetPublicProductsQuery(settings.Slug, null, null, null, 1, 24), default);
+
+        Assert.Equal(created.Id, Assert.Single(result.Items).Id);
+    }
+
+    [Fact]
+    public async Task Precio_de_reserva_no_permite_registrar_interes()
+    {
+        var (db, identity) = await SeedCatalogAsync();
+        using var _ = db; using var __ = identity;
+        var product = await db.Products.SingleAsync(p => p.Name == "Collar agotado");
+        product.Price = 1m;
+        await db.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => new CreatePublicInterestHandler(db, identity).Handle(
+            new CreatePublicInterestCommand(Slug,
+                new PublicInterestInput { ProductId = product.Id, CustomerPhone = "5511223344" }), default));
+
+        Assert.Empty(await db.InterestRequests.ToListAsync());
+    }
 
     [Fact]
     public async Task Interes_solo_se_registra_en_agotados_y_no_se_duplica()

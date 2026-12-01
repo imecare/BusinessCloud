@@ -77,6 +77,7 @@ public class PublicOrderTests
     [Theory]
     [InlineData(null, 200)]
     [InlineData(75d, 150)]
+    [InlineData(1d, 2)]
     [InlineData(0d, 0)]
     public async Task Pedido_usa_precio_promocional_y_conserva_el_importe_historico(double? value, int expectedTotal)
     {
@@ -163,6 +164,28 @@ public class PublicOrderTests
 
         await Assert.ThrowsAsync<ArgumentException>(() => handler.Handle(Order(productId, variantId, 1), default));
         Assert.Empty(await db.Orders.ToListAsync());
+    }
+
+    [Theory]
+    [InlineData(CatProductStatus.Active)]
+    [InlineData(CatProductStatus.SoldOut)]
+    public async Task Precio_de_reserva_rechaza_pedidos_sin_descontar_existencia_ni_notificar(CatProductStatus status)
+    {
+        using var db = CatalogsContextFactory.Create();
+        using var identity = await SeedIdentityAsync();
+        var (productId, variantId) = await SeedProductAsync(db, stock: 30, status: status, price: 1m);
+        var (handler, email) = Handler(db, identity);
+
+        var error = await Assert.ThrowsAsync<ArgumentException>(() =>
+            handler.Handle(Order(productId, variantId, 1), default));
+
+        Assert.Contains("ya no está disponible", error.Message);
+        Assert.Empty(await db.Orders.ToListAsync());
+        Assert.Empty(await db.OrderItems.ToListAsync());
+        Assert.Equal(30, (await db.ProductVariants.SingleAsync()).Stock);
+        Assert.Equal(0, (await db.StoreSettings.SingleAsync()).LastOrderNumber);
+        email.Verify(e => e.SendAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

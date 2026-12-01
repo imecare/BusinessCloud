@@ -16,6 +16,9 @@ public enum CatProductStatus
 
 public class CatProduct : BaseAuditableEntity
 {
+    /// <summary>Precio de reserva interno; no se publica ni se acepta en pedidos.</summary>
+    public const decimal ReservedPrice = 1m;
+
     public int Id { get; set; }
     public int? CategoryId { get; set; }
     public string Name { get; set; } = string.Empty;

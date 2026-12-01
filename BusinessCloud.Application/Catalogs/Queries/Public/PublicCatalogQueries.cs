@@ -36,6 +36,7 @@ internal static class PublicCatalogData
         ICatalogsDbContext db, string tenantId, IReadOnlyCollection<int> visibleCategoryIds) =>
         db.Products.IgnoreQueryFilters().Where(p =>
             p.TenantId == tenantId && !p.IsDeleted && p.Status != CatProductStatus.Hidden
+            && p.Price != CatProduct.ReservedPrice
             && (p.CategoryId == null || visibleCategoryIds.Contains(p.CategoryId.Value)));
 }
 
