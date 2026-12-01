@@ -26,11 +26,24 @@ public class CatPublicController(ISender mediator) : ControllerBase
     public async Task<ActionResult<IReadOnlyList<PublicCategoryDto>>> GetCategories(string slug)
         => Ok(await mediator.Send(new GetPublicCategoriesQuery(slug)));
 
+    /// <summary>Lista por última alta o edición; filtra por cualquiera de las tallas con stock y rango de precio efectivo antes de paginar.</summary>
     [HttpGet("products")]
     public async Task<ActionResult<PagedResult<PublicProductListDto>>> GetProducts(
         string slug, [FromQuery] string? search, [FromQuery] int? categoryId, [FromQuery] bool? featured,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 24)
-        => await mediator.Send(new GetPublicProductsQuery(slug, search, categoryId, featured, page, pageSize));
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 24, [FromQuery] bool newestFirst = true,
+        [FromQuery(Name = "size")] string[]? sizes = null, [FromQuery] decimal? minPrice = null, [FromQuery] decimal? maxPrice = null,
+        CancellationToken cancellationToken = default)
+        => await mediator.Send(new GetPublicProductsQuery(slug, search, categoryId, featured, page, pageSize, newestFirst,
+                sizes, minPrice, maxPrice),
+            cancellationToken);
+
+    /// <summary>Devuelve tallas activas con existencia en productos públicos que cumplen categoría, búsqueda y precio.</summary>
+    [HttpGet("sizes")]
+    public async Task<ActionResult<IReadOnlyList<string>>> GetSizes(
+        string slug, [FromQuery] string? search = null, [FromQuery] int? categoryId = null,
+        [FromQuery] decimal? minPrice = null, [FromQuery] decimal? maxPrice = null,
+        CancellationToken cancellationToken = default)
+        => Ok(await mediator.Send(new GetPublicSizesQuery(slug, search, categoryId, minPrice, maxPrice), cancellationToken));
 
     [HttpGet("featured")]
     public async Task<ActionResult<IReadOnlyList<PublicProductListDto>>> GetFeatured(string slug)

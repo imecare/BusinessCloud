@@ -9,8 +9,11 @@ namespace BusinessCloud.Application.Catalogs.Queries.Public;
 
 public record GetPublicStoreQuery(string Slug) : IRequest<PublicStoreDto>;
 public record GetPublicCategoriesQuery(string Slug) : IRequest<IReadOnlyList<PublicCategoryDto>>;
-public record GetPublicProductsQuery(string Slug, string? Search, int? CategoryId, bool? Featured, int Page, int PageSize)
+public record GetPublicProductsQuery(string Slug, string? Search, int? CategoryId, bool? Featured, int Page, int PageSize,
+    bool NewestFirst = true, IReadOnlyList<string>? Sizes = null, decimal? MinPrice = null, decimal? MaxPrice = null)
     : IRequest<PagedResult<PublicProductListDto>>;
+public record GetPublicSizesQuery(string Slug, string? Search = null, int? CategoryId = null,
+    decimal? MinPrice = null, decimal? MaxPrice = null) : IRequest<IReadOnlyList<string>>;
 public record GetPublicFeaturedQuery(string Slug) : IRequest<IReadOnlyList<PublicProductListDto>>;
 public record GetPublicProductQuery(string Slug, int ProductId) : IRequest<PublicProductDto>;
 
@@ -38,6 +41,39 @@ internal static class PublicCatalogData
             p.TenantId == tenantId && !p.IsDeleted && p.Status != CatProductStatus.Hidden
             && p.Price != CatProduct.ReservedPrice
             && (p.CategoryId == null || visibleCategoryIds.Contains(p.CategoryId.Value)));
+
+    public static IQueryable<CatProduct> FilterProducts(
+        IQueryable<CatProduct> query, IReadOnlyCollection<CatCategory> categories,
+        string? search, int? categoryId, decimal? minPrice, decimal? maxPrice)
+    {
+        if (minPrice is < 0m || maxPrice is < 0m)
+            throw new ArgumentException("Los precios deben ser mayores o iguales a cero.");
+        if (minPrice is { } min && maxPrice is { } max && min > max)
+            throw new ArgumentException("El precio mínimo no puede ser mayor que el máximo.");
+
+        if (categoryId is { } selected)
+        {
+            var ids = categories.Where(c => c.Id == selected || c.ParentId == selected).Select(c => c.Id).ToList();
+            query = query.Where(p => p.CategoryId != null && ids.Contains(p.CategoryId.Value));
+        }
+        if (minPrice is { } minimum)
+            query = query.Where(p => (p.DiscountPrice ?? p.Price) >= minimum);
+        if (maxPrice is { } maximum)
+            query = query.Where(p => (p.DiscountPrice ?? p.Price) <= maximum);
+
+        var terms = (search ?? string.Empty)
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(t => t.ToLower()).Take(6).ToList();
+        foreach (var term in terms)
+        {
+            var matchingCategoryIds = categories.Where(c => c.Name.ToLower().Contains(term)).Select(c => c.Id).ToList();
+            var t = term;
+            query = query.Where(p => p.Name.ToLower().Contains(t)
+                || (p.Description != null && p.Description.ToLower().Contains(t))
+                || (p.CategoryId != null && matchingCategoryIds.Contains(p.CategoryId.Value)));
+        }
+        return query;
+    }
 }
 
 public class GetPublicStoreHandler(ICatalogsDbContext db, IIdentityDbContext identity)
@@ -116,35 +152,28 @@ public class GetPublicProductsHandler(ICatalogsDbContext db, IIdentityDbContext 
 
         var categories = await PublicCatalogData.VisibleCategoriesAsync(db, tenantId, ct);
         var visibleIds = categories.Select(c => c.Id).ToList();
-        var query = PublicCatalogData.VisibleProducts(db, tenantId, visibleIds);
-
-        if (request.CategoryId is { } categoryId)
-        {
-            if (categories.All(c => c.Id != categoryId))
-                return new PagedResult<PublicProductListDto>([], 0, page, pageSize);
-            var ids = categories.Where(c => c.Id == categoryId || c.ParentId == categoryId).Select(c => c.Id).ToList();
-            query = query.Where(p => p.CategoryId != null && ids.Contains(p.CategoryId.Value));
-        }
+        var query = PublicCatalogData.FilterProducts(
+            PublicCatalogData.VisibleProducts(db, tenantId, visibleIds), categories,
+            request.Search, request.CategoryId, request.MinPrice, request.MaxPrice);
 
         if (request.Featured == true)
             query = query.Where(p => p.IsFeatured);
 
-        // Cada palabra debe aparecer en el nombre, la descripción o el nombre de la categoría.
-        var terms = (request.Search ?? string.Empty)
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(t => t.ToLower()).Take(6).ToList();
-        foreach (var term in terms)
+        var sizes = (request.Sizes ?? []).Where(size => !string.IsNullOrWhiteSpace(size))
+            .Select(size => size.Trim()).Distinct().ToArray();
+        if (sizes.Length > 0)
         {
-            var matchingCategoryIds = categories.Where(c => c.Name.ToLower().Contains(term)).Select(c => c.Id).ToList();
-            var t = term;
-            query = query.Where(p => p.Name.ToLower().Contains(t)
-                || (p.Description != null && p.Description.ToLower().Contains(t))
-                || (p.CategoryId != null && matchingCategoryIds.Contains(p.CategoryId.Value)));
+            query = query.Where(p => p.Status != CatProductStatus.SoldOut
+                && p.Variants.Any(v => v.TenantId == tenantId && v.IsActive && v.Stock > 0
+                    && v.Size != null && sizes.Contains(v.Size.Trim())));
         }
 
         var total = await query.CountAsync(ct);
-        var products = await query.Include(p => p.Images).Include(p => p.Variants)
-            .OrderBy(p => p.Name).ThenBy(p => p.Id)
+        var ordered = request.NewestFirst
+            ? query.OrderByDescending(p => p.UpdatedAt ?? p.CreatedAt)
+                .ThenByDescending(p => p.CreatedAt).ThenByDescending(p => p.Id)
+            : query.OrderBy(p => p.Name).ThenBy(p => p.Id);
+        var products = await ordered.Include(p => p.Images).Include(p => p.Variants)
             .Skip((page - 1) * pageSize).Take(pageSize)
             .ToListAsync(ct);
 
@@ -153,6 +182,23 @@ public class GetPublicProductsHandler(ICatalogsDbContext db, IIdentityDbContext 
             .Select(p => CatalogMappers.ToPublicListDto(p, p.CategoryId is { } id ? names.GetValueOrDefault(id) : null))
             .ToList();
         return new PagedResult<PublicProductListDto>(items, total, page, pageSize);
+    }
+}
+
+public class GetPublicSizesHandler(ICatalogsDbContext db, IIdentityDbContext identity)
+    : IRequestHandler<GetPublicSizesQuery, IReadOnlyList<string>>
+{
+    public async Task<IReadOnlyList<string>> Handle(GetPublicSizesQuery request, CancellationToken ct)
+    {
+        var settings = await PublicCatalogResolver.ResolveAsync(db, identity, request.Slug, ct);
+        var categories = await PublicCatalogData.VisibleCategoriesAsync(db, settings.TenantId, ct);
+        var query = PublicCatalogData.FilterProducts(
+            PublicCatalogData.VisibleProducts(db, settings.TenantId, categories.Select(c => c.Id).ToList()),
+            categories, request.Search, request.CategoryId, request.MinPrice, request.MaxPrice);
+        return await query.Where(p => p.Status != CatProductStatus.SoldOut)
+            .SelectMany(p => p.Variants.Where(v => v.TenantId == settings.TenantId && v.IsActive && v.Stock > 0
+                && v.Size != null && v.Size.Trim() != string.Empty))
+            .Select(v => v.Size!.Trim()).Distinct().OrderBy(size => size).ToListAsync(ct);
     }
 }
 

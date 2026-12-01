@@ -47,6 +47,70 @@ public class CatalogAdminAndSearchTests
 
     // ---------- Slug ----------
 
+    [Fact]
+    public async Task Admin_precios_por_corregir_filtra_antes_de_paginar_e_incluye_ocultos_sin_confundir_promociones()
+    {
+        using var db = CatalogsContextFactory.Create();
+        var user = CatalogsContextFactory.CurrentUser();
+        var pending = Enumerable.Range(0, 25).Select(i => new CatProduct
+        {
+            TenantId = Tenant, Name = $"Pendiente {i:D2}", Price = i % 2,
+            Status = i % 2 == 0 ? CatProductStatus.Hidden : CatProductStatus.Active,
+        }).ToList();
+        db.Products.AddRange(pending);
+        db.Products.AddRange(
+            new CatProduct { TenantId = Tenant, Name = "Centavos", Price = 0.99m },
+            new CatProduct { TenantId = Tenant, Name = "Limite", Price = 1.01m },
+            new CatProduct { TenantId = Tenant, Name = "Promocion uno", Price = 100m, DiscountPrice = 1m },
+            new CatProduct { TenantId = Tenant, Name = "Promocion gratis", Price = 100m, DiscountPrice = 0m },
+            new CatProduct { TenantId = Tenant, Name = "Eliminado", Price = 1m, IsDeleted = true },
+            new CatProduct { TenantId = "otro-tenant", Name = "Ajeno", Price = 0m });
+        await db.SaveChangesAsync();
+        var handler = new GetProductsHandler(db, user);
+        var first = await handler.Handle(new GetProductsQuery(null, null, null, null, 1, 20, true), default);
+        var second = await handler.Handle(new GetProductsQuery(null, null, null, null, 2, 20, true), default);
+        Assert.Equal(25, first.Total);
+        Assert.Equal(25, second.Total);
+        Assert.Equal(20, first.Items.Count);
+        Assert.Equal(5, second.Items.Count);
+        Assert.Equal(pending.AsEnumerable().Reverse().Select(p => p.Id),
+            first.Items.Concat(second.Items).Select(p => p.Id));
+        Assert.Contains(first.Items.Concat(second.Items), p => p.Status == "Hidden" && p.Price == 0m);
+        var all = await handler.Handle(new GetProductsQuery(null, null, null, null, 1, 100), default);
+        Assert.Equal(29, all.Total);
+        Assert.Contains(all.Items, p => p.DiscountPrice == 1m && p.Price == 100m);
+
+        pending[0].Price = 170m;
+        await db.SaveChangesAsync();
+        var corrected = await handler.Handle(new GetProductsQuery(null, null, null, null, 1, 100, true), default);
+        Assert.Equal(24, corrected.Total);
+        Assert.DoesNotContain(corrected.Items, p => p.Id == pending[0].Id);
+        Assert.Equal(CatProductStatus.Hidden, pending[0].Status);
+    }
+
+    [Fact]
+    public async Task Admin_precios_por_corregir_combina_busqueda_categoria_estado_y_destacado()
+    {
+        using var db = CatalogsContextFactory.Create();
+        var user = CatalogsContextFactory.CurrentUser();
+        var category = new CatCategory { TenantId = Tenant, Name = "Tenis", IsVisible = false };
+        db.Categories.Add(category);
+        await db.SaveChangesAsync();
+        var target = new CatProduct
+        {
+            TenantId = Tenant, Name = "Tenis reservado", Price = 1m,
+            CategoryId = category.Id, Status = CatProductStatus.Hidden, IsFeatured = true,
+        };
+        db.Products.AddRange(target,
+            new CatProduct { TenantId = Tenant, Name = target.Name, Price = 1m, IsFeatured = true, Status = CatProductStatus.Hidden },
+            new CatProduct { TenantId = Tenant, Name = target.Name, Price = 0m, CategoryId = category.Id },
+            new CatProduct { TenantId = Tenant, Name = "Otro", Price = 0m, CategoryId = category.Id, IsFeatured = true, Status = CatProductStatus.Hidden });
+        await db.SaveChangesAsync();
+        var result = await new GetProductsHandler(db, user).Handle(
+            new GetProductsQuery("reservado", category.Id, "Hidden", true, 1, 20, true), default);
+        Assert.Equal(target.Id, Assert.Single(result.Items).Id);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData(0d)]
@@ -477,7 +541,7 @@ public class CatalogAdminAndSearchTests
         var handler = new GetPublicProductsHandler(db, identity);
 
         var all = await handler.Handle(new GetPublicProductsQuery(Slug, null, null, null, 1, 24), default);
-        Assert.Equal(new[] { "Blusa floral", "Collar agotado", "Pantalón mezclilla" },
+        Assert.Equal(new[] { "Collar agotado", "Pantalón mezclilla", "Blusa floral" },
             all.Items.Select(i => i.Name).ToArray());
 
         var byName = await handler.Handle(new GetPublicProductsQuery(Slug, "FLORAL", null, null, 1, 24), default);
@@ -504,6 +568,238 @@ public class CatalogAdminAndSearchTests
             .Handle(new GetPublicProductsQuery(Slug, null, ropaId, null, 1, 24), default);
 
         Assert.Equal(2, result.Total);
+    }
+
+    [Fact]
+    public async Task Novedades_y_catalogo_general_ordenan_por_alta_o_edicion_antes_de_paginar()
+    {
+        using var db = CatalogsContextFactory.Create();
+        using var identity = await SeedIdentityAsync((Tenant, "Tienda"));
+        db.StoreSettings.Add(new CatStoreSettings { TenantId = Tenant, Slug = Slug, PublicName = "Tienda" });
+        var hiddenCategory = new CatCategory { TenantId = Tenant, Name = "Privada", IsVisible = false };
+        db.Categories.Add(hiddenCategory);
+        var products = Enumerable.Range(0, 35).Select(i => new CatProduct
+        {
+            TenantId = Tenant, Name = $"Decant {i:D2}", Price = 190m,
+        }).ToList();
+        db.Products.AddRange(products);
+        var hidden = new CatProduct { TenantId = Tenant, Name = "Oculto", Price = 190m, Status = CatProductStatus.Hidden };
+        var reserved = new CatProduct { TenantId = Tenant, Name = "Reservado", Price = 1m };
+        var deleted = new CatProduct { TenantId = Tenant, Name = "Eliminado", Price = 190m, IsDeleted = true };
+        var foreign = new CatProduct { TenantId = "otra-empresa", Name = "Ajeno", Price = 190m };
+        db.Products.AddRange(hidden, reserved, deleted, foreign);
+        await db.SaveChangesAsync();
+        var privateProduct = new CatProduct
+        {
+            TenantId = Tenant, Name = "Categoría oculta", Price = 190m, CategoryId = hiddenCategory.Id,
+        };
+        db.Products.Add(privateProduct);
+        await db.SaveChangesAsync();
+
+        var date = DateTime.UtcNow.AddDays(-10);
+        for (var i = 0; i < products.Count; i++)
+            products[i].CreatedAt = date.AddMinutes(i);
+        products[0].CreatedAt = products[1].CreatedAt = date.AddDays(1);
+        foreach (var excluded in new[] { hidden, reserved, deleted, foreign, privateProduct })
+            excluded.CreatedAt = date.AddDays(2);
+        // La vía síncrona conserva estas fechas controladas sin aplicar la auditoría de SaveChangesAsync.
+        db.SaveChanges();
+        products[2].Description = "Editado recientemente";
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var handler = new GetPublicProductsHandler(db, identity);
+
+        var newest = await handler.Handle(new GetPublicProductsQuery(Slug, null, null, null, 1, 30, NewestFirst: true), default);
+
+        var expected = new[] { products[2].Id, products[1].Id, products[0].Id }
+            .Concat(products.Skip(3).Reverse().Select(p => p.Id)).ToArray();
+        Assert.Equal(35, newest.Total);
+        Assert.Equal(30, newest.Items.Count);
+        Assert.Equal(expected.Take(30), newest.Items.Select(p => p.Id));
+        var secondPage = await handler.Handle(new GetPublicProductsQuery(Slug, null, null, null, 2, 30, NewestFirst: true), default);
+        Assert.Equal(35, secondPage.Total);
+        Assert.Equal(expected.Skip(30), secondPage.Items.Select(p => p.Id));
+        Assert.DoesNotContain(secondPage.Items, item => newest.Items.Any(p => p.Id == item.Id));
+
+        var general = await handler.Handle(new GetPublicProductsQuery(Slug, null, null, null, 1, 60), default);
+        Assert.Equal(expected, general.Items.Select(p => p.Id));
+        var alphabetical = await handler.Handle(new GetPublicProductsQuery(Slug, null, null, null, 1, 30, NewestFirst: false), default);
+        Assert.Equal(products.Take(30).Select(p => p.Id), alphabetical.Items.Select(p => p.Id));
+    }
+
+    [Theory]
+    [InlineData("variante")]
+    [InlineData("stock")]
+    [InlineData("subir-foto")]
+    [InlineData("borrar-foto")]
+    [InlineData("ordenar-fotos")]
+    public async Task Editar_variantes_existencias_o_fotos_actualiza_la_fecha_del_producto_y_su_posicion(string action)
+    {
+        using var db = CatalogsContextFactory.Create();
+        using var identity = await SeedIdentityAsync((Tenant, "Tienda"));
+        var user = CatalogsContextFactory.CurrentUser();
+        db.StoreSettings.Add(new CatStoreSettings { TenantId = Tenant, Slug = Slug, PublicName = "Tienda" });
+        var create = new CreateProductHandler(db, user);
+        var old = await create.Handle(new CreateProductCommand(Product("Tenis antiguo")), default);
+        var recent = await create.Handle(new CreateProductCommand(Product("Tenis nuevo")), default);
+        var images = new[]
+        {
+            new CatProductImage { TenantId = Tenant, ProductId = old.Id, Url = "https://blob/1", BlobName = "1", SortOrder = 0 },
+            new CatProductImage { TenantId = Tenant, ProductId = old.Id, Url = "https://blob/2", BlobName = "2", SortOrder = 1 },
+        };
+        db.ProductImages.AddRange(images);
+        var oldEntity = await db.Products.SingleAsync(p => p.Id == old.Id);
+        var recentEntity = await db.Products.SingleAsync(p => p.Id == recent.Id);
+        var createdAt = DateTime.UtcNow.AddDays(-20);
+        oldEntity.CreatedAt = createdAt;
+        oldEntity.UpdatedAt = null;
+        recentEntity.CreatedAt = createdAt.AddDays(10);
+        recentEntity.UpdatedAt = null;
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+        var query = new GetPublicProductsHandler(db, identity);
+        Assert.Equal(recent.Id, (await query.Handle(new GetPublicProductsQuery(Slug, null, null, null, 1, 30), default)).Items[0].Id);
+        var blob = new Mock<IBlobStorageService>();
+        blob.Setup(b => b.UploadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("https://blob/new-photo");
+
+        switch (action)
+        {
+            case "variante":
+                var input = Product("Tenis antiguo");
+                input.Variants[0].Id = old.Variants[0].Id;
+                input.Variants[0].Size = "L";
+                await new UpdateProductHandler(db, user).Handle(new UpdateProductCommand(old.Id, input), default);
+                break;
+            case "stock":
+                await new SetVariantStockHandler(db, user).Handle(new SetVariantStockCommand(old.Id, old.Variants[0].Id, 7), default);
+                break;
+            case "subir-foto":
+                using (var png = new MemoryStream([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0]))
+                    await new UploadProductImageHandler(db, user, blob.Object).Handle(new UploadProductImageCommand(old.Id, png), default);
+                break;
+            case "borrar-foto":
+                await new DeleteProductImageHandler(db, user, blob.Object).Handle(new DeleteProductImageCommand(old.Id, images[0].Id), default);
+                break;
+            case "ordenar-fotos":
+                await new ReorderProductImagesHandler(db, user).Handle(new ReorderProductImagesCommand(old.Id, [images[1].Id, images[0].Id]), default);
+                break;
+        }
+
+        db.ChangeTracker.Clear();
+        var updated = await db.Products.SingleAsync(p => p.Id == old.Id);
+        Assert.Equal(createdAt, updated.CreatedAt);
+        Assert.NotNull(updated.UpdatedAt);
+        Assert.True(updated.UpdatedAt > recentEntity.CreatedAt);
+        Assert.Equal(old.Id, (await query.Handle(new GetPublicProductsQuery(Slug, null, null, null, 1, 30), default)).Items[0].Id);
+    }
+
+    [Fact]
+    public async Task Filtros_publicos_y_tallas_respetan_stock_de_la_misma_variante_precio_efectivo_y_visibilidad_antes_de_paginar()
+    {
+        using var db = CatalogsContextFactory.Create();
+        using var identity = await SeedIdentityAsync((Tenant, "Tienda"));
+        db.StoreSettings.Add(new CatStoreSettings { TenantId = Tenant, Slug = Slug, PublicName = "Tienda" });
+        var parent = new CatCategory { TenantId = Tenant, Name = "Tenis", IsVisible = true };
+        var other = new CatCategory { TenantId = Tenant, Name = "Ropa", IsVisible = true };
+        var hiddenCategory = new CatCategory { TenantId = Tenant, Name = "Privada", IsVisible = false };
+        db.Categories.AddRange(parent, other, hiddenCategory);
+        await db.SaveChangesAsync();
+        var child = new CatCategory { TenantId = Tenant, Name = "Urbanos", ParentId = parent.Id, IsVisible = true };
+        db.Categories.Add(child);
+        await db.SaveChangesAsync();
+        CatProduct Item(string name, decimal price, params (string? size, int stock, bool active)[] variants) => new()
+        {
+            TenantId = Tenant, Name = name, CategoryId = child.Id, Price = price,
+            Variants = variants.Select(v => new CatProductVariant { TenantId = Tenant, Size = v.size, Stock = v.stock, IsActive = v.active }).ToList(),
+        };
+        var matching = Enumerable.Range(0, 27).Select(i =>
+            Item($"Modelo urbano {i:D2}", i == 0 ? 100m : i == 26 ? 200m : 150m, ("24 cm", 1, true), ("25 cm", 2, true))).ToList();
+        matching[0].CategoryId = parent.Id;
+        matching[1].Price = 600m;
+        matching[1].DiscountPrice = 150m;
+        var noStock = Item("Modelo urbano sin talla 24", 150m, ("24 cm", 0, true), ("25 cm", 2, true));
+        var inactive = Item("Modelo urbano variante inactiva", 150m, ("24 cm", 10, false), ("25 cm", 1, true), ("Inactiva", 5, false));
+        var manualSoldOut = Item("Modelo urbano agotado manual", 150m, ("24 cm", 5, true), ("Manual", 1, true));
+        manualSoldOut.Status = CatProductStatus.SoldOut;
+        var hidden = Item("Modelo urbano oculto", 150m, ("Oculta", 1, true), ("24 cm", 1, true));
+        hidden.Status = CatProductStatus.Hidden;
+        var reserved = Item("Modelo urbano reservado", 1m, ("Reservada", 1, true), ("24 cm", 1, true));
+        var deleted = Item("Modelo urbano eliminado", 150m, ("Eliminada", 1, true), ("24 cm", 1, true));
+        deleted.IsDeleted = true;
+        var foreign = Item("Modelo urbano ajeno", 150m, ("Ajena", 1, true), ("24 cm", 1, true));
+        foreign.TenantId = "otra-empresa";
+        foreach (var variant in foreign.Variants) variant.TenantId = foreign.TenantId;
+        var privateProduct = Item("Modelo urbano privado", 150m, ("Privada", 1, true), ("24 cm", 1, true));
+        privateProduct.CategoryId = hiddenCategory.Id;
+        var expensive = Item("Modelo urbano caro", 201m, ("Cara", 1, true), ("24 cm", 1, true));
+        var cheap = Item("Modelo urbano barato", 99m, ("Barata", 1, true), ("24 cm", 1, true));
+        var clothing = Item("Modelo urbano de ropa", 150m, ("L", 1, true), ("24 cm", 1, true));
+        clothing.CategoryId = other.Id;
+        var noSize = Item("Modelo urbano sin talla", 150m, (null, 1, true), (" ", 1, true));
+        var free = Item("Gratis", 100m, ("Gratis", 1, true));
+        free.DiscountPrice = 0m;
+        db.Products.AddRange(matching);
+        db.Products.AddRange(noStock, inactive, manualSoldOut, hidden, reserved, deleted, foreign, privateProduct, expensive, cheap, clothing, noSize, free);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var handler = new GetPublicProductsHandler(db, identity);
+        var first = await handler.Handle(new GetPublicProductsQuery(Slug, "MODELO urbano", parent.Id, null, 1, 20,
+            Sizes: [" 24 cm "], MinPrice: 100m, MaxPrice: 200m), default);
+        var second = await handler.Handle(new GetPublicProductsQuery(Slug, "MODELO urbano", parent.Id, null, 2, 20,
+            Sizes: ["24 cm"], MinPrice: 100m, MaxPrice: 200m), default);
+        Assert.Equal(27, first.Total);
+        Assert.Equal(27, second.Total);
+        Assert.Equal(20, first.Items.Count);
+        Assert.Equal(7, second.Items.Count);
+        Assert.Equal(matching.Select(p => p.Id).Order(), first.Items.Concat(second.Items).Select(p => p.Id).Order());
+        Assert.Contains(first.Items.Concat(second.Items), p => p.Price == 600m && p.DiscountPrice == 150m);
+
+        var multiFirst = await handler.Handle(new GetPublicProductsQuery(Slug, "modelo urbano", parent.Id, null, 1, 20,
+            Sizes: ["24 cm", " 25 cm ", "24 cm", ""], MinPrice: 100m, MaxPrice: 200m), default);
+        var multiSecond = await handler.Handle(new GetPublicProductsQuery(Slug, "modelo urbano", parent.Id, null, 2, 20,
+            Sizes: ["24 cm", "25 cm"], MinPrice: 100m, MaxPrice: 200m), default);
+        Assert.Equal(29, multiFirst.Total);
+        Assert.Equal(29, multiSecond.Total);
+        Assert.Equal(20, multiFirst.Items.Count);
+        Assert.Equal(9, multiSecond.Items.Count);
+        Assert.Equal(matching.Select(p => p.Id).Append(noStock.Id).Append(inactive.Id).Order(),
+            multiFirst.Items.Concat(multiSecond.Items).Select(p => p.Id).Order());
+        var unavailable = await handler.Handle(new GetPublicProductsQuery(Slug, null, parent.Id, null, 1, 24,
+            Sizes: ["Inactiva", "Manual", "Oculta", "Ajena", "Privada", "Eliminada", "Reservada"]), default);
+        Assert.Empty(unavailable.Items);
+        var cleared = await handler.Handle(new GetPublicProductsQuery(Slug, "modelo urbano", parent.Id, null, 1, 60,
+            Sizes: [], MinPrice: 100m, MaxPrice: 200m), default);
+        Assert.Equal(31, cleared.Total);
+        Assert.Contains(cleared.Items, p => p.Id == manualSoldOut.Id);
+
+        var sizes = new GetPublicSizesHandler(db, identity);
+        Assert.Equal(new[] { "24 cm", "25 cm" },
+            await sizes.Handle(new GetPublicSizesQuery(Slug, "modelo urbano", parent.Id, 100m, 200m), default));
+        Assert.Empty(await sizes.Handle(new GetPublicSizesQuery(Slug, "sin coincidencias", parent.Id, 100m, 200m), default));
+        Assert.Equal(new[] { "24 cm", "L" }, await sizes.Handle(new GetPublicSizesQuery(Slug, null, other.Id), default));
+        var allSizes = await sizes.Handle(new GetPublicSizesQuery(Slug), default);
+        Assert.Equal(new[] { "24 cm", "25 cm", "Barata", "Cara", "Gratis", "L" }, allSizes);
+        Assert.Equal(new[] { "Gratis" }, await sizes.Handle(new GetPublicSizesQuery(Slug, MinPrice: 0m, MaxPrice: 0m), default));
+        var zero = await handler.Handle(new GetPublicProductsQuery(Slug, null, null, null, 1, 24, MinPrice: 0m, MaxPrice: 0m), default);
+        Assert.Equal(free.Id, Assert.Single(zero.Items).Id);
+    }
+
+    [Theory]
+    [InlineData(-1d, null)]
+    [InlineData(null, -1d)]
+    [InlineData(200d, 100d)]
+    public async Task Rangos_de_precio_invalidos_se_rechazan_en_productos_y_tallas(double? min, double? max)
+    {
+        var (db, identity) = await SeedCatalogAsync();
+        using var _ = db; using var __ = identity;
+        decimal? minPrice = min.HasValue ? Convert.ToDecimal(min.Value) : null;
+        decimal? maxPrice = max.HasValue ? Convert.ToDecimal(max.Value) : null;
+        await Assert.ThrowsAsync<ArgumentException>(() => new GetPublicProductsHandler(db, identity).Handle(
+            new GetPublicProductsQuery(Slug, null, null, null, 1, 24, MinPrice: minPrice, MaxPrice: maxPrice), default));
+        await Assert.ThrowsAsync<ArgumentException>(() => new GetPublicSizesHandler(db, identity).Handle(
+            new GetPublicSizesQuery(Slug, MinPrice: minPrice, MaxPrice: maxPrice), default));
     }
 
     [Fact]

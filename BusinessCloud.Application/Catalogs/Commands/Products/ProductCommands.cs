@@ -133,6 +133,7 @@ public class UpdateProductHandler(ICatalogsDbContext db, ICurrentUserService cur
         product.DiscountPrice = input.DiscountPrice;
         product.Status = ProductRules.ParseStatus(input.Status);
         product.IsFeatured = input.IsFeatured;
+        product.UpdatedAt = DateTime.UtcNow;
 
         var inputVariants = input.Variants.Count > 0 ? input.Variants : [new VariantInput()];
         var keptIds = new HashSet<int>();
@@ -237,10 +238,13 @@ public class SetVariantStockHandler(ICatalogsDbContext db, ICurrentUserService c
     {
         var tenantId = currentUser.GetRequiredTenantId();
         ProductRules.ValidateStock(request.Stock);
-        var variant = await db.ProductVariants.FirstOrDefaultAsync(v =>
+        var variant = await db.ProductVariants.Include(v => v.Product).FirstOrDefaultAsync(v =>
                 v.Id == request.VariantId && v.ProductId == request.ProductId && v.TenantId == tenantId && v.IsActive, ct)
             ?? throw new KeyNotFoundException("La variante no existe.");
+        var product = variant.Product is { IsDeleted: false } parent && parent.TenantId == tenantId
+            ? parent : throw new KeyNotFoundException("El producto no existe.");
         variant.Stock = request.Stock;
+        product.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
     }
 }
@@ -268,6 +272,7 @@ public class UploadProductImageHandler(ICatalogsDbContext db, ICurrentUserServic
             SortOrder = product.Images.Count == 0 ? 0 : product.Images.Max(i => i.SortOrder) + 1,
         };
         db.ProductImages.Add(image);
+        product.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         return new ProductImageDto(image.Id, image.Url, image.SortOrder);
     }
@@ -279,11 +284,14 @@ public class DeleteProductImageHandler(ICatalogsDbContext db, ICurrentUserServic
     public async Task Handle(DeleteProductImageCommand request, CancellationToken ct)
     {
         var tenantId = currentUser.GetRequiredTenantId();
-        var image = await db.ProductImages.FirstOrDefaultAsync(i =>
+        var image = await db.ProductImages.Include(i => i.Product).FirstOrDefaultAsync(i =>
                 i.Id == request.ImageId && i.ProductId == request.ProductId && i.TenantId == tenantId, ct)
             ?? throw new KeyNotFoundException("La imagen no existe.");
 
         var blobName = image.BlobName;
+        var product = image.Product is { IsDeleted: false } parent && parent.TenantId == tenantId
+            ? parent : throw new KeyNotFoundException("El producto no existe.");
+        product.UpdatedAt = DateTime.UtcNow;
         db.ProductImages.Remove(image);
         await db.SaveChangesAsync(ct);
         await CatalogImageUploader.DeleteQuietlyAsync(blob, blobName, ct);
@@ -296,6 +304,9 @@ public class ReorderProductImagesHandler(ICatalogsDbContext db, ICurrentUserServ
     public async Task Handle(ReorderProductImagesCommand request, CancellationToken ct)
     {
         var tenantId = currentUser.GetRequiredTenantId();
+        var product = await db.Products
+            .FirstOrDefaultAsync(p => p.Id == request.ProductId && p.TenantId == tenantId && !p.IsDeleted, ct)
+            ?? throw new KeyNotFoundException("El producto no existe.");
         var images = await db.ProductImages
             .Where(i => i.ProductId == request.ProductId && i.TenantId == tenantId).ToListAsync(ct);
         if (images.Count == 0 && request.ImageIds.Count > 0)
@@ -308,6 +319,7 @@ public class ReorderProductImagesHandler(ICatalogsDbContext db, ICurrentUserServ
         var position = 0;
         foreach (var id in order) images.First(i => i.Id == id).SortOrder = position++;
         foreach (var image in images.Where(i => !order.Contains(i.Id))) image.SortOrder = position++;
+        if (images.Count > 0) product.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
     }
 }

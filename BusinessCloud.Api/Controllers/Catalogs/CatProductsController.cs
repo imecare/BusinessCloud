@@ -19,11 +19,14 @@ public record ImageOrderRequest(List<int> ImageIds);
 [Route("api/catalogs/admin/products")]
 public class CatProductsController(ISender mediator) : ControllerBase
 {
+    /// <summary>Lista productos; needsPriceCorrection filtra precios normales de 0 o 1 antes de paginar.</summary>
     [HttpGet]
     public async Task<ActionResult<PagedResult<ProductListDto>>> List(
         [FromQuery] string? search, [FromQuery] int? categoryId, [FromQuery] string? status,
-        [FromQuery] bool? featured, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
-        => await mediator.Send(new GetProductsQuery(search, categoryId, status, featured, page, pageSize));
+        [FromQuery] bool? featured, [FromQuery] int page = 1, [FromQuery] int pageSize = 20,
+        [FromQuery] bool needsPriceCorrection = false, CancellationToken cancellationToken = default)
+        => await mediator.Send(new GetProductsQuery(search, categoryId, status, featured, page, pageSize,
+            needsPriceCorrection), cancellationToken);
 
     [HttpGet("{id:int}")]
     public async Task<ActionResult<ProductDto>> Get(int id)

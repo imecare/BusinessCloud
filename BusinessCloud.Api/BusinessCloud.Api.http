@@ -1,5 +1,32 @@
 @BusinessCloud.Api_HostAddress = http://localhost:5136
 
+### Lo mas nuevo: hasta 30 productos publicos, ordenados por ultima alta o edicion (GET anonimo)
+@catalogSlug = REPLACE_WITH_EXISTING_CATALOG_SLUG
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/public/{{catalogSlug}}/products?newestFirst=true&page=1&pageSize=30
+Accept: application/json
+
+### El listado general tambien usa ultima alta o edicion por defecto
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/public/{{catalogSlug}}/products?page=1&pageSize=24
+Accept: application/json
+
+### Filtros publicos: categoria, cualquiera de las tallas con stock y precio efectivo (incluye promociones)
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/public/{{catalogSlug}}/products?categoryId=7&size=24%20cm&size=25%20cm&minPrice=100&maxPrice=2000&page=1&pageSize=24
+Accept: application/json
+
+### Tallas disponibles bajo la misma busqueda, categoria y rango de precio
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/public/{{catalogSlug}}/sizes?categoryId=7&minPrice=100&maxPrice=2000
+Accept: application/json
+
+### Rango invertido: 400
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/public/{{catalogSlug}}/products?minPrice=200&maxPrice=100
+Accept: application/json
+
+### Catalogo inexistente: 404
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/public/nonexistent-catalog/products?newestFirst=true&page=1&pageSize=30
+Accept: application/json
+
+###
+
 GET {{BusinessCloud.Api_HostAddress}}/weatherforecast/
 Accept: application/json
 
@@ -7,6 +34,12 @@ Accept: application/json
 
 @platformAdminToken = REPLACE_WITH_PLATFORM_ADMIN_TOKEN
 @tenantId = REPLACE_WITH_EXISTING_TENANT_ID
+
+### Administracion de Catalogs: precios normales exactamente 0 o 1 (incluye ocultos)
+@catalogAdminToken = REPLACE_WITH_CATALOGS_ADMIN_TOKEN
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products?needsPriceCorrection=true&page=1&pageSize=20
+Authorization: Bearer {{catalogAdminToken}}
+Accept: application/json
 
 ### Actualizar aplicaciones de una empresa (PlatformAdmin)
 PUT {{BusinessCloud.Api_HostAddress}}/api/admin/companies/{{tenantId}}/modules

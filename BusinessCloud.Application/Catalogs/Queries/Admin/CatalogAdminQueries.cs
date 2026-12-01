@@ -8,7 +8,8 @@ using Microsoft.EntityFrameworkCore;
 namespace BusinessCloud.Application.Catalogs.Queries.Admin;
 
 public record GetCategoriesQuery : IRequest<IReadOnlyList<CategoryDto>>;
-public record GetProductsQuery(string? Search, int? CategoryId, string? Status, bool? Featured, int Page, int PageSize)
+public record GetProductsQuery(string? Search, int? CategoryId, string? Status, bool? Featured, int Page, int PageSize,
+    bool NeedsPriceCorrection = false)
     : IRequest<PagedResult<ProductListDto>>;
 public record GetProductQuery(int Id) : IRequest<ProductDto>;
 public record GetBannersQuery : IRequest<IReadOnlyList<BannerDto>>;
@@ -50,6 +51,9 @@ public class GetProductsHandler(ICatalogsDbContext db, ICurrentUserService curre
         var (page, pageSize) = Paging.Normalize(request.Page, request.PageSize);
 
         var query = db.Products.Where(p => p.TenantId == tenantId && !p.IsDeleted);
+
+        if (request.NeedsPriceCorrection)
+            query = query.Where(p => p.Price == 0m || p.Price == CatProduct.ReservedPrice);
 
         if (!string.IsNullOrWhiteSpace(request.Search))
         {
