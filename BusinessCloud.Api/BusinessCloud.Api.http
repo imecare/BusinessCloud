@@ -41,6 +41,34 @@ GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products?needsPriceCorr
 Authorization: Bearer {{catalogAdminToken}}
 Accept: application/json
 
+### Cambiar solo la categoria de un producto (204; 404 si producto/categoria no pertenece a la empresa)
+@productId = 7
+PATCH {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products/{{productId}}/category
+Authorization: Bearer {{catalogAdminToken}}
+Content-Type: application/json
+
+{
+  "categoryId": 2
+}
+
+### Quitar la categoria sin cambiar precio, estado ni existencias
+PATCH {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products/{{productId}}/category
+Authorization: Bearer {{catalogAdminToken}}
+Content-Type: application/json
+
+{
+  "categoryId": null
+}
+
+### Producto inexistente: 404
+PATCH {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products/0/category
+Authorization: Bearer {{catalogAdminToken}}
+Content-Type: application/json
+
+{
+  "categoryId": null
+}
+
 ### Actualizar aplicaciones de una empresa (PlatformAdmin)
 PUT {{BusinessCloud.Api_HostAddress}}/api/admin/companies/{{tenantId}}/modules
 Authorization: Bearer {{platformAdminToken}}

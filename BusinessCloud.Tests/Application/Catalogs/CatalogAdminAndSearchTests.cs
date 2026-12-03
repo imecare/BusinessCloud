@@ -46,6 +46,79 @@ public class CatalogAdminAndSearchTests
     };
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cambiar_categoria_solo_modifica_categoria_y_fecha(bool remove)
+    {
+        using var db = CatalogsContextFactory.Create();
+        var oldCategory = new CatCategory { TenantId = Tenant, Name = "Anterior" };
+        var category = new CatCategory { TenantId = Tenant, Name = "Nueva" };
+        db.Categories.AddRange(oldCategory, category);
+        await db.SaveChangesAsync();
+        var saved = await new CreateProductHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new CreateProductCommand(Product("Perfume", oldCategory.Id, "Hidden", 7, 40m)), default);
+        db.ChangeTracker.Clear();
+        var before = await db.Products.Include(p => p.Variants).SingleAsync();
+        var variantId = before.Variants.Single().Id;
+        var previousUpdate = before.UpdatedAt = DateTime.UtcNow.AddDays(-1);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        await new SetProductCategoryHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new SetProductCategoryCommand(saved.Id, remove ? null : category.Id), default);
+
+        db.ChangeTracker.Clear();
+        var updated = await db.Products.Include(p => p.Variants).SingleAsync();
+        Assert.Equal(remove ? (int?)null : category.Id, updated.CategoryId);
+        Assert.True(updated.UpdatedAt > previousUpdate);
+        Assert.Equal("Perfume", updated.Name);
+        Assert.Equal("Descripción de Perfume", updated.Description);
+        Assert.Equal(50m, updated.Price);
+        Assert.Equal(40m, updated.DiscountPrice);
+        Assert.Equal(CatProductStatus.Hidden, updated.Status);
+        Assert.False(updated.IsFeatured);
+        var variant = Assert.Single(updated.Variants);
+        Assert.Equal(variantId, variant.Id);
+        Assert.Equal(7, variant.Stock);
+        Assert.Equal("M", variant.Size);
+    }
+
+    [Theory]
+    [InlineData("foreign-product")]
+    [InlineData("deleted-product")]
+    [InlineData("missing-product")]
+    [InlineData("foreign-category")]
+    [InlineData("missing-category")]
+    public async Task Cambiar_categoria_rechaza_recursos_ajenos_eliminados_o_inexistentes(string scenario)
+    {
+        using var db = CatalogsContextFactory.Create();
+        var category = new CatCategory
+        {
+            TenantId = scenario == "foreign-category" ? "otro-tenant" : Tenant,
+            Name = "Categoria",
+        };
+        var product = new CatProduct
+        {
+            TenantId = scenario == "foreign-product" ? "otro-tenant" : Tenant,
+            Name = "Perfume",
+            Price = 100m,
+            IsDeleted = scenario == "deleted-product",
+        };
+        db.Categories.Add(category);
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() =>
+            new SetProductCategoryHandler(db, CatalogsContextFactory.CurrentUser()).Handle(
+                new SetProductCategoryCommand(
+                    scenario == "missing-product" ? int.MaxValue : product.Id,
+                    scenario == "missing-category" ? int.MaxValue : category.Id), default));
+
+        db.ChangeTracker.Clear();
+        Assert.Null((await db.Products.IgnoreQueryFilters().SingleAsync()).CategoryId);
+    }
+
+    [Theory]
     [InlineData("9pm", "9 PM")]
     [InlineData("212vip", "212 VIP")]
     [InlineData("chmen", "CH Men")]

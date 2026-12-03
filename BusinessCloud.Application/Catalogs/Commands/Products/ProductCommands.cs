@@ -12,6 +12,7 @@ public record UpdateProductCommand(int Id, ProductInput Input) : IRequest<Produc
 public record DeleteProductCommand(int Id) : IRequest;
 public record SetProductStatusCommand(int Id, string Status) : IRequest;
 public record SetProductFeaturedCommand(int Id, bool IsFeatured) : IRequest;
+public record SetProductCategoryCommand(int Id, int? CategoryId) : IRequest;
 public record SetVariantStockCommand(int ProductId, int VariantId, int Stock) : IRequest;
 public record UploadProductImageCommand(int ProductId, Stream Content) : IRequest<ProductImageDto>;
 public record DeleteProductImageCommand(int ProductId, int ImageId) : IRequest;
@@ -65,8 +66,14 @@ public static class ProductRules
         if (keys.Count != keys.Distinct().Count())
             throw new ArgumentException("Hay variantes repetidas (misma talla y color).");
 
-        if (input.CategoryId is not null
-            && !await db.Categories.AnyAsync(c => c.Id == input.CategoryId && c.TenantId == tenantId, ct))
+        await ValidateCategoryAsync(db, tenantId, input.CategoryId, ct);
+    }
+
+    public static async Task ValidateCategoryAsync(
+        ICatalogsDbContext db, string tenantId, int? categoryId, CancellationToken ct)
+    {
+        if (categoryId is not null
+            && !await db.Categories.AnyAsync(c => c.Id == categoryId && c.TenantId == tenantId, ct))
             throw new KeyNotFoundException("La categoría no existe.");
     }
 }
@@ -227,6 +234,22 @@ public class SetProductFeaturedHandler(ICatalogsDbContext db, ICurrentUserServic
             .FirstOrDefaultAsync(p => p.Id == request.Id && p.TenantId == tenantId && !p.IsDeleted, ct)
             ?? throw new KeyNotFoundException("El producto no existe.");
         product.IsFeatured = request.IsFeatured;
+        await db.SaveChangesAsync(ct);
+    }
+}
+
+public class SetProductCategoryHandler(ICatalogsDbContext db, ICurrentUserService currentUser)
+    : IRequestHandler<SetProductCategoryCommand>
+{
+    public async Task Handle(SetProductCategoryCommand request, CancellationToken ct)
+    {
+        var tenantId = currentUser.GetRequiredTenantId();
+        var product = await db.Products
+            .FirstOrDefaultAsync(p => p.Id == request.Id && p.TenantId == tenantId && !p.IsDeleted, ct)
+            ?? throw new KeyNotFoundException("El producto no existe.");
+        await ProductRules.ValidateCategoryAsync(db, tenantId, request.CategoryId, ct);
+        product.CategoryId = request.CategoryId;
+        product.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
     }
 }

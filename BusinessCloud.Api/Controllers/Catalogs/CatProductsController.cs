@@ -10,6 +10,11 @@ namespace BusinessCloud.Api.Controllers.Catalogs;
 
 public record ProductStatusRequest(string Status);
 public record ProductFeaturedRequest(bool IsFeatured);
+/// <summary>Cambia solo la categoria del producto; null permite quitarla.</summary>
+public sealed record ProductCategoryRequest
+{
+    public required int? CategoryId { get; init; }
+}
 public record VariantStockRequest(int Stock);
 public record ImageOrderRequest(List<int> ImageIds);
 
@@ -58,6 +63,17 @@ public class CatProductsController(ISender mediator) : ControllerBase
     public async Task<IActionResult> SetFeatured(int id, ProductFeaturedRequest request)
     {
         await mediator.Send(new SetProductFeaturedCommand(id, request.IsFeatured));
+        return NoContent();
+    }
+
+    /// <summary>Cambia la categoria sin modificar precio, estado ni existencias.</summary>
+    [HttpPatch("{id:int}/category")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SetCategory(int id, ProductCategoryRequest request, CancellationToken cancellationToken)
+    {
+        await mediator.Send(new SetProductCategoryCommand(id, request.CategoryId), cancellationToken);
         return NoContent();
     }
 
