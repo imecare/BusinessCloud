@@ -40,8 +40,9 @@ public class CatPublicController(ISender mediator) : ControllerBase
         var store = await mediator.Send(new GetPublicStoreQuery(slug), cancellationToken);
         var frontend = uri.GetLeftPart(UriPartial.Authority);
         var home = $"{frontend}/c/{Uri.EscapeDataString(store.Slug)}/";
+        var appName = $"Catálogo {store.PublicName}";
         var manifest = new PublicCatalogManifestDto(
-            home, store.PublicName, store.PublicName, home, home, "standalone", "es", "#ffffff", store.PrimaryColor,
+            home, appName, appName, home, home, "standalone", "es", "#ffffff", store.PrimaryColor,
             [
                 new($"{frontend}/app-icon-192.png", "192x192", "image/png"),
                 new($"{frontend}/app-icon-512.png", "512x512", "image/png"),

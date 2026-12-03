@@ -30,8 +30,8 @@ public class CatalogManifestTests
         Assert.Equal(home, json.GetProperty("id").GetString());
         Assert.Equal(home, json.GetProperty("start_url").GetString());
         Assert.Equal(home, json.GetProperty("scope").GetString());
-        Assert.Equal(store.PublicName, json.GetProperty("name").GetString());
-        Assert.Equal(store.PublicName, json.GetProperty("short_name").GetString());
+        Assert.Equal($"Catálogo {store.PublicName}", json.GetProperty("name").GetString());
+        Assert.Equal($"Catálogo {store.PublicName}", json.GetProperty("short_name").GetString());
         Assert.Equal(store.PrimaryColor, json.GetProperty("theme_color").GetString());
         Assert.Equal("standalone", json.GetProperty("display").GetString());
         foreach (var icon in json.GetProperty("icons").EnumerateArray())
