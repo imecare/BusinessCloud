@@ -135,6 +135,22 @@ public record PublicStoreDto(
     string Currency, string OrderDisclaimer, IReadOnlyList<PublicBannerDto> Banners, PublicPromoPanelDto PromoPanel,
     string TitleFont = "Default", string TitleColor = "#0f172a");
 
+/// <summary>Manifiesto instalable de un catalogo publico, con identidad y alcance propios.</summary>
+public sealed record PublicCatalogManifestDto(
+    string Id,
+    string Name,
+    [property: System.Text.Json.Serialization.JsonPropertyName("short_name")] string ShortName,
+    [property: System.Text.Json.Serialization.JsonPropertyName("start_url")] string StartUrl,
+    string Scope,
+    string Display,
+    string Lang,
+    [property: System.Text.Json.Serialization.JsonPropertyName("background_color")] string BackgroundColor,
+    [property: System.Text.Json.Serialization.JsonPropertyName("theme_color")] string ThemeColor,
+    IReadOnlyList<PublicCatalogIconDto> Icons);
+
+/// <summary>Icono PNG del frontend para la instalacion de un catalogo.</summary>
+public sealed record PublicCatalogIconDto(string Src, string Sizes, string Type);
+
 public record PublicChildCategoryDto(int Id, string Name, string? ImageUrl);
 public record PublicCategoryDto(int Id, string Name, string? ImageUrl, IReadOnlyList<PublicChildCategoryDto> Children);
 

@@ -15,6 +15,11 @@ public sealed record ProductCategoryRequest
 {
     public required int? CategoryId { get; init; }
 }
+/// <summary>Cambia solo el precio normal, conservando la promocion y los demas datos.</summary>
+public sealed record ProductPriceRequest
+{
+    public required decimal Price { get; init; }
+}
 public record VariantStockRequest(int Stock);
 public record ImageOrderRequest(List<int> ImageIds);
 
@@ -74,6 +79,17 @@ public class CatProductsController(ISender mediator) : ControllerBase
     public async Task<IActionResult> SetCategory(int id, ProductCategoryRequest request, CancellationToken cancellationToken)
     {
         await mediator.Send(new SetProductCategoryCommand(id, request.CategoryId), cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>Cambia solo el precio normal; rechaza importes incompatibles con la promocion actual.</summary>
+    [HttpPatch("{id:int}/price")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SetPrice(int id, ProductPriceRequest request, CancellationToken cancellationToken)
+    {
+        await mediator.Send(new SetProductPriceCommand(id, request.Price), cancellationToken);
         return NoContent();
     }
 

@@ -13,6 +13,7 @@ public record DeleteProductCommand(int Id) : IRequest;
 public record SetProductStatusCommand(int Id, string Status) : IRequest;
 public record SetProductFeaturedCommand(int Id, bool IsFeatured) : IRequest;
 public record SetProductCategoryCommand(int Id, int? CategoryId) : IRequest;
+public record SetProductPriceCommand(int Id, decimal Price) : IRequest;
 public record SetVariantStockCommand(int ProductId, int VariantId, int Stock) : IRequest;
 public record UploadProductImageCommand(int ProductId, Stream Content) : IRequest<ProductImageDto>;
 public record DeleteProductImageCommand(int ProductId, int ImageId) : IRequest;
@@ -34,6 +35,16 @@ public static class ProductRules
             throw new ArgumentException($"La existencia debe estar entre 0 y {MaxStock}.");
     }
 
+    public static void ValidatePrices(decimal price, decimal? discountPrice)
+    {
+        if (price is < 0 or > 9_999_999)
+            throw new ArgumentException("El precio debe ser mayor o igual a 0.");
+        if (discountPrice is { } discount
+            && (discount < 0 || discount >= decimal.Round(price, 2)
+                || discount != decimal.Round(discount, 2)))
+            throw new ArgumentException("El precio de promoción debe ser mayor o igual a 0, menor al precio normal y tener máximo 2 decimales.");
+    }
+
     public static async Task ValidateAsync(
         ICatalogsDbContext db, string tenantId, ProductInput input, CancellationToken ct)
     {
@@ -43,12 +54,7 @@ public static class ProductRules
             throw new ArgumentException("El nombre del producto no debe exceder 200 caracteres.");
         if (input.Description is { Length: > 4000 })
             throw new ArgumentException("La descripción no debe exceder 4000 caracteres.");
-        if (input.Price is < 0 or > 9_999_999)
-            throw new ArgumentException("El precio debe ser mayor o igual a 0.");
-        if (input.DiscountPrice is { } discountPrice
-            && (discountPrice < 0 || discountPrice >= decimal.Round(input.Price, 2)
-                || discountPrice != decimal.Round(discountPrice, 2)))
-            throw new ArgumentException("El precio de promoción debe ser mayor o igual a 0, menor al precio normal y tener máximo 2 decimales.");
+        ValidatePrices(input.Price, input.DiscountPrice);
         ParseStatus(input.Status);
 
         if (input.Variants.Count > 100)
@@ -249,6 +255,24 @@ public class SetProductCategoryHandler(ICatalogsDbContext db, ICurrentUserServic
             ?? throw new KeyNotFoundException("El producto no existe.");
         await ProductRules.ValidateCategoryAsync(db, tenantId, request.CategoryId, ct);
         product.CategoryId = request.CategoryId;
+        product.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+    }
+}
+
+public class SetProductPriceHandler(ICatalogsDbContext db, ICurrentUserService currentUser)
+    : IRequestHandler<SetProductPriceCommand>
+{
+    public async Task Handle(SetProductPriceCommand request, CancellationToken ct)
+    {
+        var tenantId = currentUser.GetRequiredTenantId();
+        var product = await db.Products
+            .FirstOrDefaultAsync(p => p.Id == request.Id && p.TenantId == tenantId && !p.IsDeleted, ct)
+            ?? throw new KeyNotFoundException("El producto no existe.");
+        if (request.Price != decimal.Round(request.Price, 2))
+            throw new ArgumentException("El precio admite máximo 2 decimales.");
+        ProductRules.ValidatePrices(request.Price, product.DiscountPrice);
+        product.Price = request.Price;
         product.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
     }

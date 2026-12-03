@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using BusinessCloud.Application.Catalogs.Commands.Categories;
 using BusinessCloud.Application.Catalogs.Commands.Products;
 using BusinessCloud.Application.Catalogs.Commands.Public;
@@ -44,6 +46,83 @@ public class CatalogAdminAndSearchTests
         Status = status,
         Variants = [new VariantInput { Size = "M", Stock = stock }],
     };
+
+    [Theory]
+    [InlineData("0", null)]
+    [InlineData("1", null)]
+    [InlineData("9.95", null)]
+    [InlineData("170.25", "40")]
+    [InlineData("9999999", null)]
+    public async Task Cambiar_precio_solo_modifica_precio_y_fecha(string amount, string? promotion)
+    {
+        using var db = CatalogsContextFactory.Create();
+        var saved = await new CreateProductHandler(db, CatalogsContextFactory.CurrentUser()).Handle(
+            new CreateProductCommand(Product("Perfume", status: "Hidden", stock: 7,
+                discountPrice: promotion is null ? null : decimal.Parse(promotion, CultureInfo.InvariantCulture))), default);
+        var product = await db.Products.Include(p => p.Images).Include(p => p.Variants).SingleAsync();
+        product.IsFeatured = true;
+        product.Images.Add(new CatProductImage
+        {
+            TenantId = Tenant, Url = "https://example.test/original.jpg", BlobName = "original.jpg", SortOrder = 0,
+        });
+        var previousUpdate = product.UpdatedAt = DateTime.UtcNow.AddDays(-1);
+        await db.SaveChangesAsync();
+        var before = CatalogMappers.ToDto(product);
+        db.ChangeTracker.Clear();
+        var price = decimal.Parse(amount, CultureInfo.InvariantCulture);
+
+        await new SetProductPriceHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new SetProductPriceCommand(saved.Id, price), default);
+
+        db.ChangeTracker.Clear();
+        var after = await db.Products.Include(p => p.Images).Include(p => p.Variants).SingleAsync();
+        Assert.True(after.UpdatedAt > previousUpdate);
+        Assert.Equal(JsonSerializer.Serialize(before with { Price = price }), JsonSerializer.Serialize(CatalogMappers.ToDto(after)));
+    }
+
+    [Theory]
+    [InlineData("-0.01")]
+    [InlineData("10000000")]
+    [InlineData("70.001")]
+    [InlineData("40")]
+    [InlineData("39.99")]
+    public async Task Cambiar_precio_rechaza_importes_invalidos_y_no_elimina_la_promocion(string amount)
+    {
+        using var db = CatalogsContextFactory.Create();
+        var saved = await new CreateProductHandler(db, CatalogsContextFactory.CurrentUser()).Handle(
+            new CreateProductCommand(Product("Perfume", discountPrice: 40m)), default);
+        var before = JsonSerializer.Serialize(saved);
+        db.ChangeTracker.Clear();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => new SetProductPriceHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new SetProductPriceCommand(saved.Id, decimal.Parse(amount, CultureInfo.InvariantCulture)), default));
+
+        db.ChangeTracker.Clear();
+        var unchanged = await db.Products.Include(p => p.Images).Include(p => p.Variants).SingleAsync();
+        Assert.Equal(before, JsonSerializer.Serialize(CatalogMappers.ToDto(unchanged)));
+    }
+
+    [Theory]
+    [InlineData("foreign")]
+    [InlineData("deleted")]
+    [InlineData("missing")]
+    public async Task Cambiar_precio_rechaza_productos_ajenos_eliminados_o_inexistentes(string scenario)
+    {
+        using var db = CatalogsContextFactory.Create();
+        var product = new CatProduct
+        {
+            TenantId = scenario == "foreign" ? "otro-tenant" : Tenant, Name = "Privado",
+            Price = 100m, IsDeleted = scenario == "deleted",
+        };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => new SetProductPriceHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new SetProductPriceCommand(scenario == "missing" ? int.MaxValue : product.Id, 200m), default));
+
+        db.ChangeTracker.Clear();
+        Assert.Equal(100m, (await db.Products.IgnoreQueryFilters().SingleAsync()).Price);
+    }
 
     [Theory]
     [InlineData(false)]

@@ -22,6 +22,33 @@ public class CatPublicController(ISender mediator) : ControllerBase
     public async Task<ActionResult<PublicStoreDto>> GetStore(string slug)
         => await mediator.Send(new GetPublicStoreQuery(slug));
 
+    /// <summary>Manifiesto PWA por empresa. El origen es el del frontend HTTPS (HTTP solo en loopback).</summary>
+    [HttpGet("manifest.webmanifest")]
+    [Produces("application/manifest+json")]
+    [ProducesResponseType(typeof(PublicCatalogManifestDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetManifest(string slug, [FromQuery] string origin, CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback))
+            || uri.AbsolutePath != "/" || uri.Query.Length != 0 || uri.Fragment.Length != 0 || uri.UserInfo.Length != 0)
+            return Problem(statusCode: StatusCodes.Status400BadRequest,
+                title: "El origen debe ser HTTPS, sin ruta ni credenciales. HTTP solo se permite en localhost.");
+
+        var store = await mediator.Send(new GetPublicStoreQuery(slug), cancellationToken);
+        var frontend = uri.GetLeftPart(UriPartial.Authority);
+        var home = $"{frontend}/c/{Uri.EscapeDataString(store.Slug)}/";
+        var manifest = new PublicCatalogManifestDto(
+            home, store.PublicName, store.PublicName, home, home, "standalone", "es", "#ffffff", store.PrimaryColor,
+            [
+                new($"{frontend}/app-icon-192.png", "192x192", "image/png"),
+                new($"{frontend}/app-icon-512.png", "512x512", "image/png"),
+            ]);
+        return new JsonResult(manifest) { ContentType = "application/manifest+json" };
+    }
+
     [HttpGet("categories")]
     public async Task<ActionResult<IReadOnlyList<PublicCategoryDto>>> GetCategories(string slug)
         => Ok(await mediator.Send(new GetPublicCategoriesQuery(slug)));

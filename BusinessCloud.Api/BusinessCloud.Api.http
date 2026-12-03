@@ -2,6 +2,19 @@
 
 ### Lo mas nuevo: hasta 30 productos publicos, ordenados por ultima alta o edicion (GET anonimo)
 @catalogSlug = REPLACE_WITH_EXISTING_CATALOG_SLUG
+### PWA por empresa: origen del frontend, no de la API. Tambien admite HTTPS en produccion.
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/public/{{catalogSlug}}/manifest.webmanifest?origin=http%3A%2F%2Flocalhost%3A5175
+Accept: application/manifest+json
+
+### Origen no seguro o con ruta: 400
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/public/{{catalogSlug}}/manifest.webmanifest?origin=http%3A%2F%2Fejemplo.com
+Accept: application/manifest+json
+
+### Catalogo inexistente: 404
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/public/nonexistent-catalog/manifest.webmanifest?origin=https%3A%2F%2Fejemplo.com
+Accept: application/manifest+json
+
+### Lo mas nuevo
 GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/public/{{catalogSlug}}/products?newestFirst=true&page=1&pageSize=30
 Accept: application/json
 
@@ -58,6 +71,42 @@ Content-Type: application/json
 
 {
   "categoryId": null
+}
+
+### Cambiar solo el precio normal (204); conserva promocion, fotos, estado y existencias
+PATCH {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products/{{productId}}/price
+Authorization: Bearer {{catalogAdminToken}}
+Content-Type: application/json
+
+{
+  "price": 170.25
+}
+
+### Precio negativo: 400
+PATCH {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products/{{productId}}/price
+Authorization: Bearer {{catalogAdminToken}}
+Content-Type: application/json
+
+{
+  "price": -1
+}
+
+### Mas de dos decimales: 400
+PATCH {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products/{{productId}}/price
+Authorization: Bearer {{catalogAdminToken}}
+Content-Type: application/json
+
+{
+  "price": 170.251
+}
+
+### Producto inexistente: 404
+PATCH {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products/0/price
+Authorization: Bearer {{catalogAdminToken}}
+Content-Type: application/json
+
+{
+  "price": 170.25
 }
 
 ### Producto inexistente: 404
