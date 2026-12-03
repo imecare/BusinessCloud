@@ -170,6 +170,29 @@ public class CatalogAdminAndSearchTests
         Assert.Equal("Tenis Puma deportivos para caballero color rojo", Assert.Single(publicProducts.Items).Name);
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    [InlineData("tenis puma", false)]
+    [InlineData("9pm", false)]
+    public void Busqueda_administrativa_se_traduce_en_SQL_Server(string? search, bool needsPriceCorrection)
+    {
+        var options = new DbContextOptionsBuilder<CatalogsDbContext>()
+            .UseSqlServer("Server=localhost;Database=CatalogSearchTranslation;Integrated Security=true")
+            .Options;
+        using var db = new CatalogsDbContext(options, CatalogsContextFactory.CurrentUser());
+        var tenantId = Tenant;
+        var query = db.Products.Where(p => p.TenantId == tenantId && !p.IsDeleted);
+        if (needsPriceCorrection)
+            query = query.Where(p => p.Price == 0m || p.Price == CatProduct.ReservedPrice);
+        query = CatalogProductSearch.Apply(query, search);
+
+        var sql = query.Include(p => p.Images).Include(p => p.Variants)
+            .OrderByDescending(p => p.Id).Take(20).ToQueryString();
+
+        Assert.Contains("[Cat_Products]", sql);
+    }
+
     // ---------- Slug ----------
 
     [Fact]
