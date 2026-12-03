@@ -61,18 +61,7 @@ internal static class PublicCatalogData
         if (maxPrice is { } maximum)
             query = query.Where(p => (p.DiscountPrice ?? p.Price) <= maximum);
 
-        var terms = (search ?? string.Empty)
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(t => t.ToLower()).Take(6).ToList();
-        foreach (var term in terms)
-        {
-            var matchingCategoryIds = categories.Where(c => c.Name.ToLower().Contains(term)).Select(c => c.Id).ToList();
-            var t = term;
-            query = query.Where(p => p.Name.ToLower().Contains(t)
-                || (p.Description != null && p.Description.ToLower().Contains(t))
-                || (p.CategoryId != null && matchingCategoryIds.Contains(p.CategoryId.Value)));
-        }
-        return query;
+        return CatalogProductSearch.Apply(query, search, categories);
     }
 }
 

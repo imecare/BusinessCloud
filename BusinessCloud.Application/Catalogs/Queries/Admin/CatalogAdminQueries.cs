@@ -55,12 +55,7 @@ public class GetProductsHandler(ICatalogsDbContext db, ICurrentUserService curre
         if (request.NeedsPriceCorrection)
             query = query.Where(p => p.Price == 0m || p.Price == CatProduct.ReservedPrice);
 
-        if (!string.IsNullOrWhiteSpace(request.Search))
-        {
-            var term = request.Search.Trim().ToLower();
-            query = query.Where(p => p.Name.ToLower().Contains(term)
-                || (p.Description != null && p.Description.ToLower().Contains(term)));
-        }
+        query = CatalogProductSearch.Apply(query, request.Search);
         if (request.CategoryId is { } categoryId)
             query = query.Where(p => p.CategoryId == categoryId);
         if (request.Featured is { } featured)

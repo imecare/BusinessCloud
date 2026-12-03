@@ -45,6 +45,131 @@ public class CatalogAdminAndSearchTests
         Variants = [new VariantInput { Size = "M", Stock = stock }],
     };
 
+    [Theory]
+    [InlineData("9pm", "9 PM")]
+    [InlineData("212vip", "212 VIP")]
+    [InlineData("chmen", "CH Men")]
+    [InlineData("100ml", "100 ml")]
+    public async Task Admin_y_catalogo_buscan_con_o_sin_espacios_antes_de_paginar(
+        string compact, string spaced)
+    {
+        using var db = CatalogsContextFactory.Create();
+        using var identity = await SeedIdentityAsync((Tenant, "Tienda"));
+        db.StoreSettings.Add(new CatStoreSettings { TenantId = Tenant, Slug = Slug, PublicName = "Tienda" });
+        var matches = new[]
+        {
+            new CatProduct { TenantId = Tenant, Name = $"Perfume {compact}", Price = 100m },
+            new CatProduct { TenantId = Tenant, Name = $"Perfume {spaced}", Price = 1m, Status = CatProductStatus.Hidden },
+            new CatProduct { TenantId = Tenant, Name = "Otra presentación", Description = spaced, Price = 100m },
+        };
+        db.Products.AddRange(matches);
+        db.Products.AddRange(
+            new CatProduct { TenantId = Tenant, Name = "Sin coincidencia", Price = 100m },
+            new CatProduct { TenantId = Tenant, Name = compact[..^1], Description = compact[^1..], Price = 100m },
+            new CatProduct { TenantId = Tenant, Name = compact, Price = 100m, IsDeleted = true },
+            new CatProduct { TenantId = "otro-tenant", Name = compact, Price = 100m });
+        await db.SaveChangesAsync();
+        var handler = new GetProductsHandler(db, CatalogsContextFactory.CurrentUser());
+        var expectedIds = matches.Reverse().Select(p => p.Id).ToArray();
+        var publicHandler = new GetPublicProductsHandler(db, identity);
+        var publicIds = new[] { matches[0].Id, matches[2].Id };
+
+        foreach (var search in new[] { compact, spaced, $"  {spaced.Replace(" ", "   ").ToUpperInvariant()}  " })
+        {
+            var first = await handler.Handle(new GetProductsQuery(search, null, null, null, 1, 2), default);
+            var second = await handler.Handle(new GetProductsQuery(search, null, null, null, 2, 2), default);
+
+            Assert.Equal(3, first.Total);
+            Assert.Equal(3, second.Total);
+            Assert.Equal(2, first.Items.Count);
+            Assert.Single(second.Items);
+            Assert.Equal(expectedIds, first.Items.Concat(second.Items).Select(p => p.Id));
+
+            var publicFirst = await publicHandler.Handle(
+                new GetPublicProductsQuery(Slug, search, null, null, 1, 1), default);
+            var publicSecond = await publicHandler.Handle(
+                new GetPublicProductsQuery(Slug, search, null, null, 2, 1), default);
+            Assert.Equal(2, publicFirst.Total);
+            Assert.Equal(2, publicSecond.Total);
+            Assert.Single(publicFirst.Items);
+            Assert.Single(publicSecond.Items);
+            Assert.Equal(publicIds.Order(), publicFirst.Items.Concat(publicSecond.Items).Select(p => p.Id).Order());
+        }
+    }
+
+    [Theory]
+    [InlineData("tenis puma")]
+    [InlineData("PUMA tenis")]
+    [InlineData("  tenis   puma puma  ")]
+    [InlineData("tenis\tpuma")]
+    public async Task Busqueda_exige_todas_las_palabras_sin_orden_y_respeta_visibilidad_y_tallas(string search)
+    {
+        using var db = CatalogsContextFactory.Create();
+        using var identity = await SeedIdentityAsync((Tenant, "Tienda"));
+        db.StoreSettings.Add(new CatStoreSettings { TenantId = Tenant, Slug = Slug, PublicName = "Tienda" });
+        var hiddenCategory = new CatCategory { TenantId = Tenant, Name = "Privada", IsVisible = false };
+        db.Categories.Add(hiddenCategory);
+        await db.SaveChangesAsync();
+        var matches = new[]
+        {
+            new CatProduct { TenantId = Tenant, Name = "Tenis Suface Puma", Price = 100m },
+            new CatProduct { TenantId = Tenant, Name = "Puma Suface", Description = "Tenis deportivos", Price = 100m },
+        };
+        matches[0].Variants.Add(new CatProductVariant { TenantId = Tenant, Size = "M", Stock = 1 });
+        matches[1].Variants.Add(new CatProductVariant { TenantId = Tenant, Size = "L", Stock = 1 });
+        db.Products.AddRange(matches);
+        var excludedPublicly = new[]
+        {
+            new CatProduct { TenantId = Tenant, Name = "Tenis Puma ocultos", Price = 100m, Status = CatProductStatus.Hidden },
+            new CatProduct { TenantId = Tenant, Name = "Tenis Puma reservados", Price = 1m },
+            new CatProduct { TenantId = Tenant, Name = "Tenis Puma privados", Price = 100m, CategoryId = hiddenCategory.Id },
+        };
+        foreach (var product in excludedPublicly)
+            product.Variants.Add(new CatProductVariant { TenantId = Tenant, Size = "XL", Stock = 1 });
+        db.Products.AddRange(excludedPublicly);
+        db.Products.AddRange(
+            new CatProduct { TenantId = Tenant, Name = "Tenis Adidas", Price = 100m },
+            new CatProduct { TenantId = Tenant, Name = "Playera Puma", Price = 100m },
+            new CatProduct { TenantId = Tenant, Name = "Tenis Pu", Description = "ma", Price = 100m },
+            new CatProduct { TenantId = Tenant, Name = "Tenis Puma borrados", Price = 100m, IsDeleted = true },
+            new CatProduct { TenantId = "otro-tenant", Name = "Tenis Puma ajenos", Price = 100m });
+        await db.SaveChangesAsync();
+
+        var admin = await new GetProductsHandler(db, CatalogsContextFactory.CurrentUser()).Handle(
+            new GetProductsQuery(search, null, null, null, 1, 100), default);
+        var publicProducts = await new GetPublicProductsHandler(db, identity).Handle(
+            new GetPublicProductsQuery(Slug, search, null, null, 1, 24), default);
+        var sizes = await new GetPublicSizesHandler(db, identity).Handle(
+            new GetPublicSizesQuery(Slug, search), default);
+
+        Assert.Equal(5, admin.Total);
+        Assert.Equal(matches.Concat(excludedPublicly).Select(p => p.Id).Order(), admin.Items.Select(p => p.Id).Order());
+        Assert.Equal(2, publicProducts.Total);
+        Assert.Equal(matches.Select(p => p.Id).Order(), publicProducts.Items.Select(p => p.Id).Order());
+        Assert.Equal(new[] { "L", "M" }, sizes);
+    }
+
+    [Fact]
+    public async Task Busqueda_no_ignora_palabras_despues_de_la_sexta()
+    {
+        using var db = CatalogsContextFactory.Create();
+        using var identity = await SeedIdentityAsync((Tenant, "Tienda"));
+        db.StoreSettings.Add(new CatStoreSettings { TenantId = Tenant, Slug = Slug, PublicName = "Tienda" });
+        db.Products.AddRange(
+            new CatProduct { TenantId = Tenant, Name = "Tenis Puma deportivos para caballero color rojo", Price = 100m },
+            new CatProduct { TenantId = Tenant, Name = "Tenis Puma deportivos para caballero color azul", Price = 100m });
+        await db.SaveChangesAsync();
+        const string search = "tenis puma deportivos para caballero color rojo";
+
+        var admin = await new GetProductsHandler(db, CatalogsContextFactory.CurrentUser()).Handle(
+            new GetProductsQuery(search, null, null, null, 1, 20), default);
+        var publicProducts = await new GetPublicProductsHandler(db, identity).Handle(
+            new GetPublicProductsQuery(Slug, search, null, null, 1, 24), default);
+
+        Assert.Equal("Tenis Puma deportivos para caballero color rojo", Assert.Single(admin.Items).Name);
+        Assert.Equal("Tenis Puma deportivos para caballero color rojo", Assert.Single(publicProducts.Items).Name);
+    }
+
     // ---------- Slug ----------
 
     [Fact]
