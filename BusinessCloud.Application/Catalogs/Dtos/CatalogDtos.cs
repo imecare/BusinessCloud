@@ -56,7 +56,10 @@ public record OrderItemSortDto(int Id, int SortOrder);
 /// <summary>Producto del listado administrativo con precio promocional opcional.</summary>
 public sealed record ProductListDto(
     int Id, string Name, int? CategoryId, string? CategoryName, decimal Price, string Status,
-    bool IsFeatured, string? MainImageUrl, int TotalStock, bool IsSoldOut, decimal? DiscountPrice = null);
+    bool IsFeatured, string? MainImageUrl, int TotalStock, bool IsSoldOut, decimal? DiscountPrice = null)
+{
+    public IReadOnlyList<int> AdditionalCategoryIds { get; init; } = [];
+}
 
 public record ProductImageDto(int Id, string Url, int SortOrder);
 
@@ -66,7 +69,10 @@ public record ProductVariantDto(int Id, string? Size, string? Color, string? Sku
 public sealed record ProductDto(
     int Id, string Name, string? Description, int? CategoryId, decimal Price, string Status,
     bool IsFeatured, IReadOnlyList<ProductImageDto> Images, IReadOnlyList<ProductVariantDto> Variants,
-    bool IsSoldOut, decimal? DiscountPrice = null);
+    bool IsSoldOut, decimal? DiscountPrice = null)
+{
+    public IReadOnlyList<int> AdditionalCategoryIds { get; init; } = [];
+}
 
 public class VariantInput
 {
@@ -83,6 +89,8 @@ public class ProductInput
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public int? CategoryId { get; set; }
+    /// <summary>Categorías adicionales; null conserva las existentes al editar y [] las elimina.</summary>
+    public List<int>? AdditionalCategoryIds { get; set; }
     public decimal Price { get; set; }
     public decimal? DiscountPrice { get; set; }
     public string Status { get; set; } = "Active";
@@ -151,7 +159,10 @@ public sealed record PublicCatalogManifestDto(
 /// <summary>Icono PNG del frontend para la instalacion de un catalogo.</summary>
 public sealed record PublicCatalogIconDto(string Src, string Sizes, string Type);
 
-public record PublicChildCategoryDto(int Id, string Name, string? ImageUrl);
+public record PublicChildCategoryDto(int Id, string Name, string? ImageUrl)
+{
+    public IReadOnlyList<PublicChildCategoryDto> Children { get; init; } = [];
+}
 public record PublicCategoryDto(int Id, string Name, string? ImageUrl, IReadOnlyList<PublicChildCategoryDto> Children);
 
 /// <summary>Producto público con precio normal y precio promocional opcional.</summary>
@@ -162,11 +173,17 @@ public sealed record PublicProductListDto(
 public record PublicImageDto(int Id, string Url);
 public record PublicVariantDto(int Id, string? Size, string? Color, int Stock, bool InStock);
 
+/// <summary>Categoría visible asignada al producto.</summary>
+public sealed record ProductCategoryDto(int Id, string Name);
+
 /// <summary>Detalle público de un producto, sus precios y variantes disponibles.</summary>
 public sealed record PublicProductDto(
     int Id, string Name, string? Description, decimal Price, int? CategoryId, string? CategoryName,
     bool IsSoldOut, IReadOnlyList<PublicImageDto> Images, IReadOnlyList<PublicVariantDto> Variants,
-    decimal? DiscountPrice = null);
+    decimal? DiscountPrice = null)
+{
+    public IReadOnlyList<ProductCategoryDto> Categories { get; init; } = [];
+}
 
 public class PublicOrderItemInput
 {

@@ -54,8 +54,82 @@ GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products?needsPriceCorr
 Authorization: Bearer {{catalogAdminToken}}
 Accept: application/json
 
-### Cambiar solo la categoria de un producto (204; 404 si producto/categoria no pertenece a la empresa)
+### Jerarquia: crear sub-subcategoria usando como padre una subcategoria de nivel 2
+@secondLevelCategoryId = REPLACE_WITH_EXISTING_SECOND_LEVEL_CATEGORY_ID
+POST {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/categories
+Authorization: Bearer {{catalogAdminToken}}
+Content-Type: application/json
+
+{
+  "name": "Manga larga",
+  "parentId": {{secondLevelCategoryId}},
+  "isVisible": true
+}
+
+### Publico: arbol de hasta 3 niveles, sin ramas ocultas ni ramas sin productos
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/public/{{catalogSlug}}/categories
+Accept: application/json
+
+### El padre puede tener varios hijos. Un padre de nivel 3 o un movimiento que cree nivel 4/ciclo devuelve 400.
+
+### Orden administrativo: destacados primero sin excluir los demas; desempate por ID descendente antes de paginar
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products?featuredFirst=true&page=1&pageSize=20
+Authorization: Bearer {{catalogAdminToken}}
+Accept: application/json
+
+### Orden administrativo predeterminado: altas mas recientes primero
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products?featuredFirst=false&page=1&pageSize=20
+Authorization: Bearer {{catalogAdminToken}}
+Accept: application/json
+
+### Crear producto con principal y adicionales (IDs de categorias de la misma empresa)
+POST {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products
+Authorization: Bearer {{catalogAdminToken}}
+Content-Type: application/json
+
+{
+  "name": "Blusa de ejemplo",
+  "description": "Un modelo en varias categorias, sin duplicar la existencia.",
+  "categoryId": 2,
+  "additionalCategoryIds": [3, 4],
+  "price": 250,
+  "status": "Hidden",
+  "isFeatured": false,
+  "variants": [{ "size": "M", "color": "Azul", "stock": 1 }]
+}
+
+### Leer antes de editar: conservar IDs de variantes, stock y demas datos al reenviar el PUT
 @productId = 7
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products/{{productId}}
+Authorization: Bearer {{catalogAdminToken}}
+Accept: application/json
+
+### Editar categorias con PUT del producto completo; usar la variante real devuelta por GET
+@variantId = REPLACE_WITH_EXISTING_VARIANT_ID
+PUT {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products/{{productId}}
+Authorization: Bearer {{catalogAdminToken}}
+Content-Type: application/json
+
+{
+  "name": "Blusa de ejemplo",
+  "description": "Un modelo en varias categorias, sin duplicar la existencia.",
+  "categoryId": 2,
+  "additionalCategoryIds": [3, 4],
+  "price": 250,
+  "discountPrice": null,
+  "status": "Hidden",
+  "isFeatured": false,
+  "variants": [{ "id": {{variantId}}, "size": "M", "color": "Azul", "stock": 1 }]
+}
+
+### PUT: additionalCategoryIds omitido/null conserva adicionales; [] las elimina.
+### Adicional inexistente o ajena: 404. Adicionales sin principal: 400.
+### Filtrar por principal O adicional antes de contar/paginar
+GET {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products?categoryId=3&page=1&pageSize=20
+Authorization: Bearer {{catalogAdminToken}}
+Accept: application/json
+
+### Cambiar solo la principal; conserva adicionales (204; 404 si producto/categoria no pertenece a la empresa)
 PATCH {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products/{{productId}}/category
 Authorization: Bearer {{catalogAdminToken}}
 Content-Type: application/json
@@ -64,7 +138,7 @@ Content-Type: application/json
   "categoryId": 2
 }
 
-### Quitar la categoria sin cambiar precio, estado ni existencias
+### Quitar la principal si no tiene adicionales (400 si las hay); conserva precio, estado y existencias
 PATCH {{BusinessCloud.Api_HostAddress}}/api/catalogs/admin/products/{{productId}}/category
 Authorization: Bearer {{catalogAdminToken}}
 Content-Type: application/json

@@ -10,7 +10,7 @@ namespace BusinessCloud.Api.Controllers.Catalogs;
 
 public record ProductStatusRequest(string Status);
 public record ProductFeaturedRequest(bool IsFeatured);
-/// <summary>Cambia solo la categoria del producto; null permite quitarla.</summary>
+/// <summary>Cambia la categoria principal, conservando las adicionales; null requiere no tener adicionales.</summary>
 public sealed record ProductCategoryRequest
 {
     public required int? CategoryId { get; init; }
@@ -29,26 +29,27 @@ public record ImageOrderRequest(List<int> ImageIds);
 [Route("api/catalogs/admin/products")]
 public class CatProductsController(ISender mediator) : ControllerBase
 {
-    /// <summary>Lista productos; needsPriceCorrection filtra precios normales de 0 o 1 antes de paginar.</summary>
+    /// <summary>Lista productos; needsPriceCorrection filtra precios 0 o 1 y featuredFirst prioriza destacados antes de paginar.</summary>
     [HttpGet]
     public async Task<ActionResult<PagedResult<ProductListDto>>> List(
         [FromQuery] string? search, [FromQuery] int? categoryId, [FromQuery] string? status,
         [FromQuery] bool? featured, [FromQuery] int page = 1, [FromQuery] int pageSize = 20,
-        [FromQuery] bool needsPriceCorrection = false, CancellationToken cancellationToken = default)
+        [FromQuery] bool needsPriceCorrection = false, [FromQuery] bool featuredFirst = false,
+        CancellationToken cancellationToken = default)
         => await mediator.Send(new GetProductsQuery(search, categoryId, status, featured, page, pageSize,
-            needsPriceCorrection), cancellationToken);
+            needsPriceCorrection, featuredFirst), cancellationToken);
 
     [HttpGet("{id:int}")]
-    public async Task<ActionResult<ProductDto>> Get(int id)
-        => await mediator.Send(new GetProductQuery(id));
+    public async Task<ActionResult<ProductDto>> Get(int id, CancellationToken cancellationToken)
+        => await mediator.Send(new GetProductQuery(id), cancellationToken);
 
     [HttpPost]
-    public async Task<ActionResult<ProductDto>> Create(ProductInput input)
-        => await mediator.Send(new CreateProductCommand(input));
+    public async Task<ActionResult<ProductDto>> Create(ProductInput input, CancellationToken cancellationToken)
+        => await mediator.Send(new CreateProductCommand(input), cancellationToken);
 
     [HttpPut("{id:int}")]
-    public async Task<ActionResult<ProductDto>> Update(int id, ProductInput input)
-        => await mediator.Send(new UpdateProductCommand(id, input));
+    public async Task<ActionResult<ProductDto>> Update(int id, ProductInput input, CancellationToken cancellationToken)
+        => await mediator.Send(new UpdateProductCommand(id, input), cancellationToken);
 
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> Delete(int id)
@@ -71,7 +72,7 @@ public class CatProductsController(ISender mediator) : ControllerBase
         return NoContent();
     }
 
-    /// <summary>Cambia la categoria sin modificar precio, estado ni existencias.</summary>
+    /// <summary>Cambia la categoria principal sin modificar las adicionales, precio, estado ni existencias.</summary>
     [HttpPatch("{id:int}/category")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

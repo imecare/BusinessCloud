@@ -54,6 +54,9 @@ public class CreatePublicOrderHandler(
                 .FirstAsync(s => s.Id == settings.Id, token);
 
             var categories = await PublicCatalogData.VisibleCategoryIdsAsync(db, tenantId, token);
+            var productIds = lines.Select(l => l.ProductId).ToList();
+            var visibleProducts = (await PublicCatalogData.VisibleProducts(db, tenantId, categories)
+                .Where(p => productIds.Contains(p.Id)).Select(p => p.Id).ToListAsync(token)).ToHashSet();
             var variantIds = lines.Select(l => l.VariantId).ToList();
             var variants = await db.ProductVariants.IgnoreQueryFilters()
                 .Include(v => v.Product!).ThenInclude(p => p.Images)
@@ -78,7 +81,7 @@ public class CreatePublicOrderHandler(
                     || variant.Product.IsDeleted
                     || variant.Product.Status == CatProductStatus.Hidden
                     || variant.Product.Price == CatProduct.ReservedPrice
-                    || (variant.Product.CategoryId is { } categoryId && !categories.Contains(categoryId)))
+                    || !visibleProducts.Contains(productId))
                 {
                     throw new ArgumentException("Uno de los productos del pedido ya no está disponible. Actualiza tu carrito.");
                 }

@@ -8,6 +8,7 @@ public interface ICatalogsDbContext
     DbSet<CatStoreSettings> StoreSettings { get; }
     DbSet<CatCategory> Categories { get; }
     DbSet<CatProduct> Products { get; }
+    DbSet<CatProductCategory> ProductCategories { get; }
     DbSet<CatProductImage> ProductImages { get; }
     DbSet<CatProductVariant> ProductVariants { get; }
     DbSet<CatBanner> Banners { get; }

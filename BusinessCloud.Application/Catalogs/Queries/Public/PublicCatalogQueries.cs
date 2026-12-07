@@ -19,7 +19,7 @@ public record GetPublicProductQuery(string Slug, int ProductId) : IRequest<Publi
 
 internal static class PublicCatalogData
 {
-    /// <summary>Ids de categorías visibles (una subcategoría solo es visible si su padre lo es).</summary>
+    /// <summary>Categorías visibles cuyos ancestros también son visibles, hasta el tercer nivel.</summary>
     public static async Task<List<CatCategory>> VisibleCategoriesAsync(
         ICatalogsDbContext db, string tenantId, CancellationToken ct)
     {
@@ -27,8 +27,14 @@ internal static class PublicCatalogData
             .Where(c => c.TenantId == tenantId && c.IsVisible)
             .OrderBy(c => c.SortOrder).ThenBy(c => c.Id)
             .ToListAsync(ct);
-        var rootIds = all.Where(c => c.ParentId == null).Select(c => c.Id).ToHashSet();
-        return all.Where(c => c.ParentId == null || rootIds.Contains(c.ParentId.Value)).ToList();
+        var visible = all.Where(c => c.ParentId == null).Select(c => c.Id).ToHashSet();
+        for (var level = 2; level <= 3; level++)
+        {
+            var children = all.Where(c => c.ParentId is { } parent && visible.Contains(parent))
+                .Select(c => c.Id).ToList();
+            visible.UnionWith(children);
+        }
+        return all.Where(c => visible.Contains(c.Id)).ToList();
     }
 
     public static async Task<HashSet<int>> VisibleCategoryIdsAsync(
@@ -40,7 +46,8 @@ internal static class PublicCatalogData
         db.Products.IgnoreQueryFilters().Where(p =>
             p.TenantId == tenantId && !p.IsDeleted && p.Status != CatProductStatus.Hidden
             && p.Price != CatProduct.ReservedPrice
-            && (p.CategoryId == null || visibleCategoryIds.Contains(p.CategoryId.Value)));
+            && (p.CategoryId == null || visibleCategoryIds.Contains(p.CategoryId.Value)
+                || p.AdditionalCategories.Any(c => c.TenantId == tenantId && visibleCategoryIds.Contains(c.CategoryId))));
 
     public static IQueryable<CatProduct> FilterProducts(
         IQueryable<CatProduct> query, IReadOnlyCollection<CatCategory> categories,
@@ -53,8 +60,15 @@ internal static class PublicCatalogData
 
         if (categoryId is { } selected)
         {
-            var ids = categories.Where(c => c.Id == selected || c.ParentId == selected).Select(c => c.Id).ToList();
-            query = query.Where(p => p.CategoryId != null && ids.Contains(p.CategoryId.Value));
+            var ids = categories.Where(c => c.Id == selected).Select(c => c.Id).ToHashSet();
+            for (var level = 2; level <= 3; level++)
+            {
+                var children = categories.Where(c => c.ParentId is { } parent && ids.Contains(parent))
+                    .Select(c => c.Id).ToList();
+                ids.UnionWith(children);
+            }
+            query = query.Where(p => (p.CategoryId != null && ids.Contains(p.CategoryId.Value))
+                || p.AdditionalCategories.Any(c => c.TenantId == p.TenantId && ids.Contains(c.CategoryId)));
         }
         if (minPrice is { } minimum)
             query = query.Where(p => (p.DiscountPrice ?? p.Price) >= minimum);
@@ -108,21 +122,24 @@ public class GetPublicCategoriesHandler(ICatalogsDbContext db, IIdentityDbContex
         var categories = await PublicCatalogData.VisibleCategoriesAsync(db, settings.TenantId, ct);
         var visibleIds = categories.Select(c => c.Id).ToList();
 
-        var counts = await PublicCatalogData.VisibleProducts(db, settings.TenantId, visibleIds)
-            .Where(p => p.CategoryId != null)
-            .GroupBy(p => p.CategoryId!.Value)
-            .Select(g => new { g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+        var products = PublicCatalogData.VisibleProducts(db, settings.TenantId, visibleIds);
+        var populatedIds = (await db.Categories.IgnoreQueryFilters()
+            .Where(c => c.TenantId == settings.TenantId && visibleIds.Contains(c.Id)
+                && products.Any(p => p.CategoryId == c.Id || p.AdditionalCategories.Any(
+                    link => link.TenantId == settings.TenantId && link.CategoryId == c.Id)))
+            .Select(c => c.Id).ToListAsync(ct)).ToHashSet();
+
+        IReadOnlyList<PublicChildCategoryDto> ChildrenOf(int parentId) =>
+            categories.Where(c => c.ParentId == parentId)
+                .Select(c => new PublicChildCategoryDto(c.Id, c.Name, c.ImageUrl) { Children = ChildrenOf(c.Id) })
+                .Where(c => populatedIds.Contains(c.Id) || c.Children.Count > 0).ToList();
 
         var result = new List<PublicCategoryDto>();
         foreach (var root in categories.Where(c => c.ParentId == null))
         {
-            var children = categories
-                .Where(c => c.ParentId == root.Id && counts.GetValueOrDefault(c.Id) > 0)
-                .Select(c => new PublicChildCategoryDto(c.Id, c.Name, c.ImageUrl))
-                .ToList();
+            var children = ChildrenOf(root.Id);
 
-            if (counts.GetValueOrDefault(root.Id) > 0 || children.Count > 0)
+            if (populatedIds.Contains(root.Id) || children.Count > 0)
                 result.Add(new PublicCategoryDto(root.Id, root.Name, root.ImageUrl, children));
         }
         return result;
@@ -222,19 +239,27 @@ public class GetPublicProductHandler(ICatalogsDbContext db, IIdentityDbContext i
 
         var product = await PublicCatalogData
             .VisibleProducts(db, settings.TenantId, categories.Select(c => c.Id).ToList())
-            .Include(p => p.Images).Include(p => p.Variants)
+            .Include(p => p.Images).Include(p => p.Variants).Include(p => p.AdditionalCategories)
             .FirstOrDefaultAsync(p => p.Id == request.ProductId, ct)
             ?? throw new KeyNotFoundException("El producto no está disponible.");
 
-        var categoryName = product.CategoryId is { } id ? categories.FirstOrDefault(c => c.Id == id)?.Name : null;
+        var assignedIds = product.AdditionalCategories.Where(c => c.TenantId == settings.TenantId)
+            .Select(c => c.CategoryId).ToHashSet();
+        var assignedCategories = categories.Where(c => c.Id == product.CategoryId || assignedIds.Contains(c.Id))
+            .OrderByDescending(c => c.Id == product.CategoryId).ThenBy(c => c.SortOrder).ThenBy(c => c.Id)
+            .Select(c => new ProductCategoryDto(c.Id, c.Name)).ToList();
+        var primary = assignedCategories.FirstOrDefault();
         var forcedSoldOut = product.Status == CatProductStatus.SoldOut;
 
         return new PublicProductDto(
-            product.Id, product.Name, product.Description, product.Price, product.CategoryId, categoryName,
+            product.Id, product.Name, product.Description, product.Price, primary?.Id, primary?.Name,
             product.IsSoldOut,
             product.Images.OrderBy(i => i.SortOrder).ThenBy(i => i.Id).Select(i => new PublicImageDto(i.Id, i.Url)).ToList(),
             product.Variants.Where(v => v.IsActive).OrderBy(v => v.Id)
                 .Select(v => new PublicVariantDto(v.Id, v.Size, v.Color, v.Stock, v.Stock > 0 && !forcedSoldOut)).ToList(),
-            product.DiscountPrice);
+            product.DiscountPrice)
+        {
+            Categories = assignedCategories,
+        };
     }
 }

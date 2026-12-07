@@ -9,7 +9,7 @@ namespace BusinessCloud.Application.Catalogs.Queries.Admin;
 
 public record GetCategoriesQuery : IRequest<IReadOnlyList<CategoryDto>>;
 public record GetProductsQuery(string? Search, int? CategoryId, string? Status, bool? Featured, int Page, int PageSize,
-    bool NeedsPriceCorrection = false)
+    bool NeedsPriceCorrection = false, bool FeaturedFirst = false)
     : IRequest<PagedResult<ProductListDto>>;
 public record GetProductQuery(int Id) : IRequest<ProductDto>;
 public record GetBannersQuery : IRequest<IReadOnlyList<BannerDto>>;
@@ -27,18 +27,14 @@ public class GetCategoriesHandler(ICatalogsDbContext db, ICurrentUserService cur
     public async Task<IReadOnlyList<CategoryDto>> Handle(GetCategoriesQuery request, CancellationToken ct)
     {
         var tenantId = currentUser.GetRequiredTenantId();
-        var counts = await db.Products
-            .Where(p => p.TenantId == tenantId && !p.IsDeleted && p.CategoryId != null)
-            .GroupBy(p => p.CategoryId!.Value)
-            .Select(g => new { g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
-
-        var categories = await db.Categories.Where(c => c.TenantId == tenantId)
-            .OrderBy(c => c.SortOrder).ThenBy(c => c.Id).ToListAsync(ct);
-
-        return categories.Select(c => new CategoryDto(
-            c.Id, c.ParentId, c.Name, c.ImageUrl, c.SortOrder, c.IsVisible,
-            counts.GetValueOrDefault(c.Id))).ToList();
+        return await db.Categories.Where(c => c.TenantId == tenantId)
+            .OrderBy(c => c.SortOrder).ThenBy(c => c.Id)
+            .Select(c => new CategoryDto(
+                c.Id, c.ParentId, c.Name, c.ImageUrl, c.SortOrder, c.IsVisible,
+                db.Products.Count(p => p.TenantId == tenantId && !p.IsDeleted
+                    && (p.CategoryId == c.Id || p.AdditionalCategories.Any(
+                        link => link.TenantId == tenantId && link.CategoryId == c.Id)))))
+            .ToListAsync(ct);
     }
 }
 
@@ -57,7 +53,8 @@ public class GetProductsHandler(ICatalogsDbContext db, ICurrentUserService curre
 
         query = CatalogProductSearch.Apply(query, request.Search);
         if (request.CategoryId is { } categoryId)
-            query = query.Where(p => p.CategoryId == categoryId);
+            query = query.Where(p => p.CategoryId == categoryId
+                || p.AdditionalCategories.Any(c => c.TenantId == tenantId && c.CategoryId == categoryId));
         if (request.Featured is { } featured)
             query = query.Where(p => p.IsFeatured == featured);
         if (!string.IsNullOrWhiteSpace(request.Status))
@@ -67,9 +64,11 @@ public class GetProductsHandler(ICatalogsDbContext db, ICurrentUserService curre
         }
 
         var total = await query.CountAsync(ct);
-        var products = await query
-            .Include(p => p.Images).Include(p => p.Variants)
-            .OrderByDescending(p => p.Id)
+        var ordered = request.FeaturedFirst
+            ? query.OrderByDescending(p => p.IsFeatured).ThenByDescending(p => p.Id)
+            : query.OrderByDescending(p => p.Id);
+        var products = await ordered
+            .Include(p => p.Images).Include(p => p.Variants).Include(p => p.AdditionalCategories)
             .Skip((page - 1) * pageSize).Take(pageSize)
             .ToListAsync(ct);
 
@@ -95,7 +94,7 @@ public class GetProductHandler(ICatalogsDbContext db, ICurrentUserService curren
     public async Task<ProductDto> Handle(GetProductQuery request, CancellationToken ct)
     {
         var tenantId = currentUser.GetRequiredTenantId();
-        var product = await db.Products.Include(p => p.Images).Include(p => p.Variants)
+        var product = await db.Products.Include(p => p.Images).Include(p => p.Variants).Include(p => p.AdditionalCategories)
             .FirstOrDefaultAsync(p => p.Id == request.Id && p.TenantId == tenantId && !p.IsDeleted, ct)
             ?? throw new KeyNotFoundException("El producto no existe.");
         return CatalogMappers.ToDto(product);

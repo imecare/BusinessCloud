@@ -410,6 +410,40 @@ namespace BusinessCloud.Infrastructure.Migrations.CatalogsDb
                     b.ToTable("Cat_Products", (string)null);
                 });
 
+            modelBuilder.Entity("BusinessCloud.Domain.Catalogs.Entities.CatProductCategory", b =>
+                {
+                    b.Property<int>("ProductId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("CategoryId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("ProductId", "CategoryId");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("TenantId", "CategoryId", "ProductId");
+
+                    b.ToTable("Cat_ProductCategories", (string)null);
+                });
+
             modelBuilder.Entity("BusinessCloud.Domain.Catalogs.Entities.CatProductImage", b =>
                 {
                     b.Property<int>("Id")
@@ -628,6 +662,23 @@ namespace BusinessCloud.Infrastructure.Migrations.CatalogsDb
                     b.Navigation("Order");
                 });
 
+            modelBuilder.Entity("BusinessCloud.Domain.Catalogs.Entities.CatProductCategory", b =>
+                {
+                    b.HasOne("BusinessCloud.Domain.Catalogs.Entities.CatCategory", null)
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("BusinessCloud.Domain.Catalogs.Entities.CatProduct", "Product")
+                        .WithMany("AdditionalCategories")
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Product");
+                });
+
             modelBuilder.Entity("BusinessCloud.Domain.Catalogs.Entities.CatProductImage", b =>
                 {
                     b.HasOne("BusinessCloud.Domain.Catalogs.Entities.CatProduct", "Product")
@@ -657,6 +708,8 @@ namespace BusinessCloud.Infrastructure.Migrations.CatalogsDb
 
             modelBuilder.Entity("BusinessCloud.Domain.Catalogs.Entities.CatProduct", b =>
                 {
+                    b.Navigation("AdditionalCategories");
+
                     b.Navigation("Images");
 
                     b.Navigation("Variants");

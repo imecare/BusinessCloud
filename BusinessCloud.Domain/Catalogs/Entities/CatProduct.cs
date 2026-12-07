@@ -31,12 +31,20 @@ public class CatProduct : BaseAuditableEntity
 
     public ICollection<CatProductImage> Images { get; set; } = new List<CatProductImage>();
     public ICollection<CatProductVariant> Variants { get; set; } = new List<CatProductVariant>();
+    public ICollection<CatProductCategory> AdditionalCategories { get; set; } = new List<CatProductCategory>();
 
     /// <summary>Existencia total de las variantes activas.</summary>
     public int TotalStock => Variants.Where(v => v.IsActive).Sum(v => v.Stock);
 
     /// <summary>Agotado efectivo: marcado por la empresa o sin existencia.</summary>
     public bool IsSoldOut => Status == CatProductStatus.SoldOut || TotalStock <= 0;
+}
+
+public class CatProductCategory : BaseAuditableEntity
+{
+    public int ProductId { get; set; }
+    public int CategoryId { get; set; }
+    public CatProduct? Product { get; set; }
 }
 
 public class CatProductImage : BaseAuditableEntity

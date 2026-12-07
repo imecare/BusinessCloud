@@ -75,6 +75,42 @@ public class PublicOrderTests
     });
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pedido_usa_la_visibilidad_de_categorias_adicionales_y_una_sola_existencia(bool visible)
+    {
+        var databaseName = $"multicategory-order-{Guid.NewGuid():N}";
+        using var db = CatalogsContextFactory.Create(databaseName: databaseName);
+        using var identity = await SeedIdentityAsync();
+        var main = new CatCategory { TenantId = Tenant, Name = "Privada", IsVisible = false };
+        var extra = new CatCategory { TenantId = Tenant, Name = "Ofertas", IsVisible = visible };
+        db.Categories.AddRange(main, extra);
+        await db.SaveChangesAsync();
+        var (productId, variantId) = await SeedProductAsync(db, stock: 5);
+        var product = await db.Products.SingleAsync();
+        product.CategoryId = main.Id;
+        product.AdditionalCategories.Add(new CatProductCategory { TenantId = Tenant, CategoryId = extra.Id });
+        await db.SaveChangesAsync();
+        using var anonymous = CatalogsContextFactory.Create(null, databaseName);
+        var (handler, _) = Handler(anonymous, identity);
+
+        if (visible)
+        {
+            var result = await handler.Handle(Order(productId, variantId, 2), default);
+            Assert.Equal(200m, result.EstimatedTotal);
+            Assert.Single(await anonymous.OrderItems.IgnoreQueryFilters().ToListAsync());
+        }
+        else
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() => handler.Handle(Order(productId, variantId, 2), default));
+            Assert.Empty(await anonymous.Orders.IgnoreQueryFilters().ToListAsync());
+        }
+        db.ChangeTracker.Clear();
+        Assert.Equal(visible ? 3 : 5, (await db.ProductVariants.SingleAsync()).Stock);
+        Assert.Single(await db.Products.ToListAsync());
+    }
+
+    [Theory]
     [InlineData(null, 200)]
     [InlineData(75d, 150)]
     [InlineData(1d, 2)]

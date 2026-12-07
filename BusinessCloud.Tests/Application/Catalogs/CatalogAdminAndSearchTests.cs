@@ -47,6 +47,205 @@ public class CatalogAdminAndSearchTests
         Variants = [new VariantInput { Size = "M", Stock = stock }],
     };
 
+    [Fact]
+    public async Task Categorias_adicionales_se_guardan_sin_duplicar_asignaciones_y_filtran_antes_de_paginar()
+    {
+        using var db = CatalogsContextFactory.Create();
+        var main = new CatCategory { TenantId = Tenant, Name = "Ropa" };
+        var extra = new CatCategory { TenantId = Tenant, Name = "Ofertas" };
+        db.Categories.AddRange(main, extra);
+        await db.SaveChangesAsync();
+        var input = Product("Blusa", main.Id);
+        input.AdditionalCategoryIds = [extra.Id, extra.Id, main.Id];
+        var saved = await new CreateProductHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new CreateProductCommand(input), default);
+        Assert.Equal(new[] { extra.Id }, saved.AdditionalCategoryIds);
+        var variantId = saved.Variants.Single().Id;
+        db.Products.Add(new CatProduct { TenantId = Tenant, Name = "Sin coincidencia", Price = 100m });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var detail = await new GetProductHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new GetProductQuery(saved.Id), default);
+        var list = await new GetProductsHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new GetProductsQuery(null, extra.Id, null, null, 1, 1, FeaturedFirst: true), default);
+        var next = await new GetProductsHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new GetProductsQuery(null, extra.Id, null, null, 2, 1), default);
+        var categories = await new GetCategoriesHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new GetCategoriesQuery(), default);
+
+        Assert.Equal(new[] { extra.Id }, detail.AdditionalCategoryIds);
+        Assert.Equal(variantId, Assert.Single(detail.Variants).Id);
+        Assert.Equal(3, Assert.Single(detail.Variants).Stock);
+        Assert.Equal(1, list.Total);
+        Assert.Equal(saved.Id, Assert.Single(list.Items).Id);
+        Assert.Equal(new[] { extra.Id }, list.Items[0].AdditionalCategoryIds);
+        Assert.Empty(next.Items);
+        Assert.All(categories, c => Assert.Equal(1, c.ProductCount));
+        Assert.Single(await db.ProductCategories.ToListAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Editar_conserva_adicionales_omitidas_y_permite_quitarlas_explicitamente(bool remove)
+    {
+        using var db = CatalogsContextFactory.Create();
+        var main = new CatCategory { TenantId = Tenant, Name = "Ropa" };
+        var extra = new CatCategory { TenantId = Tenant, Name = "Ofertas" };
+        db.Categories.AddRange(main, extra);
+        await db.SaveChangesAsync();
+        var input = Product("Blusa", main.Id);
+        input.AdditionalCategoryIds = [extra.Id];
+        var saved = await new CreateProductHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new CreateProductCommand(input), default);
+        db.ChangeTracker.Clear();
+        var edit = Product("Blusa editada", main.Id);
+        edit.Variants[0].Id = saved.Variants[0].Id;
+        edit.AdditionalCategoryIds = remove ? [] : null;
+
+        await new UpdateProductHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new UpdateProductCommand(saved.Id, edit), default);
+        db.ChangeTracker.Clear();
+        var detail = await new GetProductHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new GetProductQuery(saved.Id), default);
+
+        Assert.Equal(remove ? Array.Empty<int>() : new[] { extra.Id }, detail.AdditionalCategoryIds);
+        Assert.Equal(saved.Variants, detail.Variants);
+        Assert.Equal(saved.Price, detail.Price);
+        Assert.Equal(main.Id, detail.CategoryId);
+        Assert.Equal(remove ? 0 : 1, await db.ProductCategories.CountAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Categorias_adicionales_rechazan_ajenas_o_inexistentes_sin_modificar_producto(bool missing)
+    {
+        using var db = CatalogsContextFactory.Create();
+        var main = new CatCategory { TenantId = Tenant, Name = "Ropa" };
+        var foreign = new CatCategory { TenantId = "otro-tenant", Name = "Privada" };
+        db.Categories.AddRange(main, foreign);
+        await db.SaveChangesAsync();
+        var saved = await new CreateProductHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new CreateProductCommand(Product("Original", main.Id)), default);
+        var input = Product("No guardar", main.Id);
+        input.AdditionalCategoryIds = [missing ? int.MaxValue : foreign.Id];
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() =>
+            new CreateProductHandler(db, CatalogsContextFactory.CurrentUser()).Handle(new CreateProductCommand(input), default));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() =>
+            new UpdateProductHandler(db, CatalogsContextFactory.CurrentUser()).Handle(new UpdateProductCommand(saved.Id, input), default));
+
+        db.ChangeTracker.Clear();
+        Assert.Equal("Original", (await db.Products.SingleAsync()).Name);
+        Assert.Empty(await db.ProductCategories.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Principal_requerida_con_adicionales_y_edicion_rapida_conserva_o_promueve_sin_duplicar()
+    {
+        using var db = CatalogsContextFactory.Create();
+        var categories = new[] { "Ropa", "Ofertas", "Novedades" }
+            .Select(name => new CatCategory { TenantId = Tenant, Name = name }).ToArray();
+        db.Categories.AddRange(categories);
+        await db.SaveChangesAsync();
+        var input = Product("Blusa");
+        input.AdditionalCategoryIds = [categories[1].Id];
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            new CreateProductHandler(db, CatalogsContextFactory.CurrentUser()).Handle(new CreateProductCommand(input), default));
+        input.CategoryId = categories[0].Id;
+        var saved = await new CreateProductHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new CreateProductCommand(input), default);
+        db.ChangeTracker.Clear();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => new SetProductCategoryHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new SetProductCategoryCommand(saved.Id, null), default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new DeleteCategoryHandler(db, CatalogsContextFactory.CurrentUser(), Mock.Of<IBlobStorageService>())
+                .Handle(new DeleteCategoryCommand(categories[1].Id), default));
+        db.ChangeTracker.Clear();
+        await new SetProductCategoryHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new SetProductCategoryCommand(saved.Id, categories[2].Id), default);
+        db.ChangeTracker.Clear();
+        var detail = await new GetProductHandler(db, CatalogsContextFactory.CurrentUser()).Handle(new GetProductQuery(saved.Id), default);
+        Assert.Equal(categories[2].Id, detail.CategoryId);
+        Assert.Equal(new[] { categories[1].Id }, detail.AdditionalCategoryIds);
+        Assert.Equal(saved.Variants, detail.Variants);
+        db.ChangeTracker.Clear();
+
+        await new SetProductCategoryHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new SetProductCategoryCommand(saved.Id, categories[1].Id), default);
+        db.ChangeTracker.Clear();
+        detail = await new GetProductHandler(db, CatalogsContextFactory.CurrentUser()).Handle(new GetProductQuery(saved.Id), default);
+        Assert.Equal(categories[1].Id, detail.CategoryId);
+        Assert.Empty(detail.AdditionalCategoryIds);
+        Assert.Equal(saved.Variants, detail.Variants);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Publico_encuentra_categorias_adicionales_visibles_sin_duplicar_ni_exponer_ocultas(bool hidePrimary)
+    {
+        var databaseName = $"multicategory-{Guid.NewGuid():N}";
+        using var db = CatalogsContextFactory.Create(databaseName: databaseName);
+        using var identity = await SeedIdentityAsync((Tenant, "Tienda"));
+        db.StoreSettings.Add(new CatStoreSettings { TenantId = Tenant, Slug = Slug, PublicName = "Tienda" });
+        var main = new CatCategory { TenantId = Tenant, Name = "Principal privada", IsVisible = !hidePrimary };
+        var root = new CatCategory { TenantId = Tenant, Name = "Promociones", IsVisible = true };
+        db.Categories.AddRange(main, root);
+        await db.SaveChangesAsync();
+        var child = new CatCategory { TenantId = Tenant, Name = "Rebajas", ParentId = root.Id, IsVisible = true };
+        db.Categories.Add(child);
+        await db.SaveChangesAsync();
+        var leaf = new CatCategory { TenantId = Tenant, Name = "Liquidaciones", ParentId = child.Id, IsVisible = true };
+        db.Categories.Add(leaf);
+        await db.SaveChangesAsync();
+        var input = Product("Blusa", main.Id);
+        input.AdditionalCategoryIds = [root.Id, child.Id, leaf.Id];
+        var saved = await new CreateProductHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new CreateProductCommand(input), default);
+        db.ChangeTracker.Clear();
+
+        // Las rutas anónimas deben resolver los vínculos por slug, sin un tenant autenticado.
+        using var anonymous = CatalogsContextFactory.Create(null, databaseName);
+        foreach (var categoryId in new[] { root.Id, child.Id, leaf.Id })
+        {
+            var list = await new GetPublicProductsHandler(anonymous, identity).Handle(
+                new GetPublicProductsQuery(Slug, "rebajas", categoryId, null, 1, 1,
+                    Sizes: ["M"], MinPrice: 40m, MaxPrice: 60m), default);
+            Assert.Equal(1, list.Total);
+            Assert.Equal(saved.Id, Assert.Single(list.Items).Id);
+            var sizes = await new GetPublicSizesHandler(anonymous, identity).Handle(
+                new GetPublicSizesQuery(Slug, CategoryId: categoryId), default);
+            Assert.Equal(new[] { "M" }, sizes);
+        }
+        var all = await new GetPublicProductsHandler(anonymous, identity).Handle(
+            new GetPublicProductsQuery(Slug, null, null, null, 1, 24), default);
+        Assert.Equal(1, all.Total);
+        var detail = await new GetPublicProductHandler(anonymous, identity)
+            .Handle(new GetPublicProductQuery(Slug, saved.Id), default);
+        Assert.Equal(hidePrimary ? root.Id : main.Id, detail.CategoryId);
+        Assert.Equal(hidePrimary ? 3 : 4, detail.Categories.Count);
+        Assert.DoesNotContain(detail.Categories, c => hidePrimary && c.Id == main.Id);
+        var navigation = await new GetPublicCategoriesHandler(anonymous, identity).Handle(new GetPublicCategoriesQuery(Slug), default);
+        Assert.Equal(child.Id, Assert.Single(navigation.Single(c => c.Id == root.Id).Children).Id);
+        Assert.Equal(leaf.Id, Assert.Single(navigation.Single(c => c.Id == root.Id).Children.Single().Children).Id);
+        Assert.Equal(!hidePrimary, navigation.Any(c => c.Id == main.Id));
+
+        root.IsVisible = false;
+        db.Categories.Update(root);
+        await db.SaveChangesAsync();
+        anonymous.ChangeTracker.Clear();
+        var hiddenCategory = await new GetPublicProductsHandler(anonymous, identity).Handle(
+            new GetPublicProductsQuery(Slug, null, child.Id, null, 1, 24), default);
+        Assert.Equal(0, hiddenCategory.Total);
+        var remaining = await new GetPublicProductsHandler(anonymous, identity).Handle(
+            new GetPublicProductsQuery(Slug, null, null, null, 1, 24), default);
+        Assert.Equal(hidePrimary ? 0 : 1, remaining.Total);
+    }
+
     [Theory]
     [InlineData("0", null)]
     [InlineData("1", null)]
@@ -343,6 +542,50 @@ public class CatalogAdminAndSearchTests
             .OrderByDescending(p => p.Id).Take(20).ToQueryString();
 
         Assert.Contains("[Cat_Products]", sql);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Admin_ordena_destacados_antes_de_paginar_sin_excluir_otros_y_conserva_filtros(bool featuredFirst)
+    {
+        using var db = CatalogsContextFactory.Create();
+        var category = new CatCategory { TenantId = Tenant, Name = "Ropa" };
+        db.Categories.Add(category);
+        await db.SaveChangesAsync();
+        var matches = Enumerable.Range(0, 4).Select(i => new CatProduct
+        {
+            TenantId = Tenant, Name = $"Blusa {i}", CategoryId = category.Id, Price = 1m,
+            Status = CatProductStatus.Hidden, IsFeatured = i < 2,
+        }).ToArray();
+        db.Products.AddRange(matches);
+        db.Products.AddRange(
+            new CatProduct { TenantId = Tenant, Name = "Blusa eliminada", CategoryId = category.Id, Price = 1m,
+                Status = CatProductStatus.Hidden, IsFeatured = true, IsDeleted = true },
+            new CatProduct { TenantId = "otro-tenant", Name = "Blusa ajena", Price = 1m,
+                Status = CatProductStatus.Hidden, IsFeatured = true },
+            new CatProduct { TenantId = Tenant, Name = "Blusa sin categoria", Price = 1m,
+                Status = CatProductStatus.Hidden, IsFeatured = true },
+            new CatProduct { TenantId = Tenant, Name = "Blusa disponible", CategoryId = category.Id, Price = 1m,
+                IsFeatured = true },
+            new CatProduct { TenantId = Tenant, Name = "Pantalon", CategoryId = category.Id, Price = 1m,
+                Status = CatProductStatus.Hidden, IsFeatured = true },
+            new CatProduct { TenantId = Tenant, Name = "Blusa con precio", CategoryId = category.Id, Price = 100m,
+                Status = CatProductStatus.Hidden, IsFeatured = true });
+        await db.SaveChangesAsync();
+        var handler = new GetProductsHandler(db, CatalogsContextFactory.CurrentUser());
+
+        var first = await handler.Handle(
+            new GetProductsQuery("blusa", category.Id, "Hidden", null, 1, 2, true, featuredFirst), default);
+        var second = await handler.Handle(
+            new GetProductsQuery("blusa", category.Id, "Hidden", null, 2, 2, true, featuredFirst), default);
+
+        Assert.Equal(4, first.Total);
+        Assert.Equal(4, second.Total);
+        var expected = featuredFirst
+            ? new[] { matches[1].Id, matches[0].Id, matches[3].Id, matches[2].Id }
+            : matches.Reverse().Select(p => p.Id).ToArray();
+        Assert.Equal(expected, first.Items.Concat(second.Items).Select(p => p.Id));
     }
 
     // ---------- Slug ----------
@@ -795,16 +1038,92 @@ public class CatalogAdminAndSearchTests
     }
 
     [Fact]
-    public async Task Solo_se_permiten_dos_niveles_de_categorias()
+    public async Task Permite_varias_subcategorias_y_tres_niveles_pero_rechaza_un_cuarto()
     {
         using var db = CatalogsContextFactory.Create();
         var user = CatalogsContextFactory.CurrentUser();
         var handler = new CreateCategoryHandler(db, user);
         var root = await handler.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Ropa" }), default);
         var child = await handler.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Blusas", ParentId = root.Id }), default);
+        var grandchild = await handler.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Manga larga", ParentId = child.Id }), default);
+        var sibling = await handler.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Manga corta", ParentId = child.Id }), default);
+
+        Assert.Equal(child.Id, grandchild.ParentId);
+        Assert.Equal(child.Id, sibling.ParentId);
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            handler.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Manga larga", ParentId = child.Id }), default));
+            handler.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Cuarto nivel", ParentId = grandchild.Id }), default));
+        Assert.Equal(4, await db.Categories.CountAsync());
+    }
+
+    [Fact]
+    public async Task Mover_rama_valida_altura_total_y_rechaza_ciclos_sin_alterar_asignaciones()
+    {
+        using var db = CatalogsContextFactory.Create();
+        var user = CatalogsContextFactory.CurrentUser();
+        var create = new CreateCategoryHandler(db, user);
+        var root = await create.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Ropa" }), default);
+        var child = await create.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Dama", ParentId = root.Id }), default);
+        var leaf = await create.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Blusas", ParentId = child.Id }), default);
+        var other = await create.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Colecciones" }), default);
+        var update = new UpdateCategoryHandler(db, user);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => update.Handle(new UpdateCategoryCommand(root.Id,
+            new CategoryInput { Name = root.Name, ParentId = other.Id }), default));
+        await Assert.ThrowsAsync<ArgumentException>(() => update.Handle(new UpdateCategoryCommand(root.Id,
+            new CategoryInput { Name = root.Name, ParentId = leaf.Id }), default));
+        await Assert.ThrowsAsync<ArgumentException>(() => update.Handle(new UpdateCategoryCommand(child.Id,
+            new CategoryInput { Name = child.Name, ParentId = child.Id }), default));
+        db.ChangeTracker.Clear();
+        Assert.Null((await db.Categories.SingleAsync(c => c.Id == root.Id)).ParentId);
+        Assert.Equal(root.Id, (await db.Categories.SingleAsync(c => c.Id == child.Id)).ParentId);
+
+        var moved = await update.Handle(new UpdateCategoryCommand(child.Id,
+            new CategoryInput { Name = child.Name, ParentId = other.Id }), default);
+        Assert.Equal(other.Id, moved.ParentId);
+        Assert.Equal(child.Id, (await db.Categories.SingleAsync(c => c.Id == leaf.Id)).ParentId);
+        moved = await update.Handle(new UpdateCategoryCommand(child.Id,
+            new CategoryInput { Name = child.Name, ParentId = null }), default);
+        Assert.Null(moved.ParentId);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Tercer_nivel_solo_es_publico_con_todos_sus_ancestros_visibles(int hiddenLevel)
+    {
+        var databaseName = $"category-depth-{Guid.NewGuid():N}";
+        using var db = CatalogsContextFactory.Create(databaseName: databaseName);
+        using var identity = await SeedIdentityAsync((Tenant, "Tienda"));
+        db.StoreSettings.Add(new CatStoreSettings { TenantId = Tenant, Slug = Slug, PublicName = "Tienda" });
+        var create = new CreateCategoryHandler(db, CatalogsContextFactory.CurrentUser());
+        var root = await create.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Ropa" }), default);
+        var child = await create.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Dama", ParentId = root.Id }), default);
+        var leaf = await create.Handle(new CreateCategoryCommand(new CategoryInput { Name = "Blusas", ParentId = child.Id }), default);
+        var saved = await new CreateProductHandler(db, CatalogsContextFactory.CurrentUser())
+            .Handle(new CreateProductCommand(Product("Modelo", leaf.Id)), default);
+        using var anonymous = CatalogsContextFactory.Create(null, databaseName);
+        var navigation = await new GetPublicCategoriesHandler(anonymous, identity).Handle(new GetPublicCategoriesQuery(Slug), default);
+        Assert.Equal(leaf.Id, Assert.Single(Assert.Single(Assert.Single(navigation).Children).Children).Id);
+        foreach (var id in new[] { root.Id, child.Id, leaf.Id })
+        {
+            var products = await new GetPublicProductsHandler(anonymous, identity)
+                .Handle(new GetPublicProductsQuery(Slug, null, id, null, 1, 24), default);
+            Assert.Equal(saved.Id, Assert.Single(products.Items).Id);
+        }
+
+        var hideId = new[] { root.Id, child.Id, leaf.Id }[hiddenLevel];
+        (await db.Categories.SingleAsync(c => c.Id == hideId)).IsVisible = false;
+        await db.SaveChangesAsync();
+        anonymous.ChangeTracker.Clear();
+
+        Assert.Empty(await new GetPublicCategoriesHandler(anonymous, identity).Handle(new GetPublicCategoriesQuery(Slug), default));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => new GetPublicProductHandler(anonymous, identity)
+            .Handle(new GetPublicProductQuery(Slug, saved.Id), default));
+        var sizes = await new GetPublicSizesHandler(anonymous, identity)
+            .Handle(new GetPublicSizesQuery(Slug, CategoryId: root.Id), default);
+        Assert.Empty(sizes);
     }
 
     // ---------- Búsqueda y visibilidad pública ----------

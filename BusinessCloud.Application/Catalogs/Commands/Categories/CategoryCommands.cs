@@ -58,7 +58,9 @@ public class UpdateCategoryHandler(ICatalogsDbContext db, ICurrentUserService cu
         category.IsVisible = input.IsVisible;
         await db.SaveChangesAsync(ct);
 
-        var count = await db.Products.CountAsync(p => p.TenantId == tenantId && !p.IsDeleted && p.CategoryId == category.Id, ct);
+        var count = await db.Products.CountAsync(p => p.TenantId == tenantId && !p.IsDeleted
+            && (p.CategoryId == category.Id || p.AdditionalCategories.Any(
+                c => c.TenantId == tenantId && c.CategoryId == category.Id)), ct);
         return new CategoryDto(category.Id, category.ParentId, category.Name, category.ImageUrl,
             category.SortOrder, category.IsVisible, count);
     }
@@ -75,7 +77,9 @@ public class DeleteCategoryHandler(ICatalogsDbContext db, ICurrentUserService cu
 
         if (await db.Categories.AnyAsync(c => c.TenantId == tenantId && c.ParentId == category.Id, ct))
             throw new InvalidOperationException("La categoría tiene subcategorías. Elimínalas o muévelas primero.");
-        if (await db.Products.AnyAsync(p => p.TenantId == tenantId && !p.IsDeleted && p.CategoryId == category.Id, ct))
+        if (await db.Products.AnyAsync(p => p.TenantId == tenantId && !p.IsDeleted
+            && (p.CategoryId == category.Id || p.AdditionalCategories.Any(
+                c => c.TenantId == tenantId && c.CategoryId == category.Id)), ct))
             throw new InvalidOperationException("La categoría tiene productos. Muévelos a otra categoría primero.");
 
         // Limpia referencias para no dejar el panel promo o banners apuntando a una categoría inexistente.
@@ -135,7 +139,7 @@ public class UploadCategoryImageHandler(ICatalogsDbContext db, ICurrentUserServi
 
 internal static class CategoryRules
 {
-    /// <summary>Solo 2 niveles: el padre debe ser raíz y una categoría con hijos no puede volverse subcategoría.</summary>
+    /// <summary>Máximo 3 niveles, sin ciclos ni movimientos que desborden la profundidad del subárbol.</summary>
     public static async Task EnsureValidParentAsync(
         ICatalogsDbContext db, string tenantId, int? categoryId, int? parentId, CancellationToken ct)
     {
@@ -143,13 +147,35 @@ internal static class CategoryRules
         if (parentId == categoryId)
             throw new ArgumentException("Una categoría no puede ser su propia subcategoría.");
 
-        var parent = await db.Categories.FirstOrDefaultAsync(c => c.Id == parentId && c.TenantId == tenantId, ct)
-            ?? throw new KeyNotFoundException("La categoría padre no existe.");
-        if (parent.ParentId is not null)
-            throw new ArgumentException("Solo se permiten categorías y subcategorías (2 niveles).");
+        var categories = await db.Categories.Where(c => c.TenantId == tenantId).ToListAsync(ct);
+        var byId = categories.ToDictionary(c => c.Id);
+        if (!byId.ContainsKey(parentId.Value))
+            throw new KeyNotFoundException("La categoría padre no existe.");
 
-        if (categoryId is not null
-            && await db.Categories.AnyAsync(c => c.TenantId == tenantId && c.ParentId == categoryId, ct))
-            throw new ArgumentException("Una categoría con subcategorías no puede convertirse en subcategoría.");
+        var ancestors = new HashSet<int>();
+        var cursor = parentId;
+        while (cursor is { } id)
+        {
+            if (id == categoryId || !ancestors.Add(id))
+                throw new ArgumentException("Una categoría no puede moverse dentro de su propio subárbol.");
+            cursor = byId.TryGetValue(id, out var ancestor)
+                ? ancestor.ParentId : throw new KeyNotFoundException("La categoría padre no existe.");
+        }
+
+        var height = 1;
+        var descendants = categoryId is { } currentId ? new HashSet<int> { currentId } : [];
+        var frontier = descendants.ToList();
+        while (frontier.Count > 0)
+        {
+            var children = categories.Where(c => c.ParentId is { } id && frontier.Contains(id)).Select(c => c.Id).ToList();
+            if (children.Count == 0) break;
+            if (children.Any(id => !descendants.Add(id)))
+                throw new ArgumentException("La jerarquía de categorías contiene un ciclo.");
+            height++;
+            frontier = children;
+        }
+
+        if (ancestors.Count + height > 3)
+            throw new ArgumentException("Solo se permiten 3 niveles: categoría, subcategoría y sub-subcategoría.");
     }
 }

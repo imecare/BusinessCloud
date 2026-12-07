@@ -24,7 +24,8 @@ public static class CatalogProductSearch
                 .Select(c => c.Id).ToArray() ?? [];
             query = query.Where(p => p.Name.ToLower().Replace(" ", string.Empty).Contains(term)
                 || (p.Description != null && p.Description.ToLower().Replace(" ", string.Empty).Contains(term))
-                || (p.CategoryId != null && categoryIds.Contains(p.CategoryId.Value)));
+                || (p.CategoryId != null && categoryIds.Contains(p.CategoryId.Value))
+                || p.AdditionalCategories.Any(c => c.TenantId == p.TenantId && categoryIds.Contains(c.CategoryId)));
         }
 
         return query;

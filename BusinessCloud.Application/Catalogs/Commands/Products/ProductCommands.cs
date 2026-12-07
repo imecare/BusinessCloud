@@ -73,6 +73,32 @@ public static class ProductRules
             throw new ArgumentException("Hay variantes repetidas (misma talla y color).");
 
         await ValidateCategoryAsync(db, tenantId, input.CategoryId, ct);
+        if (input.AdditionalCategoryIds is { } additionalIds)
+            await ValidateAdditionalCategoriesAsync(db, tenantId, input.CategoryId, additionalIds, ct);
+    }
+
+    public static async Task ValidateAdditionalCategoriesAsync(
+        ICatalogsDbContext db, string tenantId, int? categoryId, IReadOnlyCollection<int> additionalIds, CancellationToken ct)
+    {
+        if (categoryId is null && additionalIds.Count > 0)
+            throw new ArgumentException("Selecciona una categoría principal antes de agregar categorías adicionales.");
+        var ids = additionalIds.Distinct().ToList();
+        if (await db.Categories.CountAsync(c => c.TenantId == tenantId && ids.Contains(c.Id), ct) != ids.Count)
+            throw new KeyNotFoundException("Alguna categoría adicional no existe.");
+    }
+
+    public static void SetAdditionalCategories(
+        ICatalogsDbContext db, CatProduct product, IEnumerable<int> categoryIds)
+    {
+        var ids = categoryIds.Where(id => id != product.CategoryId).ToHashSet();
+        foreach (var link in product.AdditionalCategories.Where(c => !ids.Contains(c.CategoryId)).ToList())
+        {
+            db.ProductCategories.Remove(link);
+            product.AdditionalCategories.Remove(link);
+        }
+        var existing = product.AdditionalCategories.Select(c => c.CategoryId).ToHashSet();
+        foreach (var id in ids.Except(existing))
+            product.AdditionalCategories.Add(new CatProductCategory { TenantId = product.TenantId, CategoryId = id });
     }
 
     public static async Task ValidateCategoryAsync(
@@ -118,6 +144,7 @@ public class CreateProductHandler(ICatalogsDbContext db, ICurrentUserService cur
             });
         }
 
+        ProductRules.SetAdditionalCategories(db, product, input.AdditionalCategoryIds ?? []);
         db.Products.Add(product);
         await db.SaveChangesAsync(ct);
         return CatalogMappers.ToDto(product);
@@ -136,12 +163,18 @@ public class UpdateProductHandler(ICatalogsDbContext db, ICurrentUserService cur
         var product = await db.Products
             .Include(p => p.Variants)
             .Include(p => p.Images)
+            .Include(p => p.AdditionalCategories)
             .FirstOrDefaultAsync(p => p.Id == request.Id && p.TenantId == tenantId && !p.IsDeleted, ct)
             ?? throw new KeyNotFoundException("El producto no existe.");
+
+        var additionalIds = input.AdditionalCategoryIds
+            ?? product.AdditionalCategories.Select(c => c.CategoryId).ToList();
+        await ProductRules.ValidateAdditionalCategoriesAsync(db, tenantId, input.CategoryId, additionalIds, ct);
 
         product.Name = input.Name.Trim();
         product.Description = CatalogText.Clean(input.Description, 4000);
         product.CategoryId = input.CategoryId;
+        ProductRules.SetAdditionalCategories(db, product, additionalIds);
         product.Price = input.Price;
         product.DiscountPrice = input.DiscountPrice;
         product.Status = ProductRules.ParseStatus(input.Status);
@@ -250,11 +283,14 @@ public class SetProductCategoryHandler(ICatalogsDbContext db, ICurrentUserServic
     public async Task Handle(SetProductCategoryCommand request, CancellationToken ct)
     {
         var tenantId = currentUser.GetRequiredTenantId();
-        var product = await db.Products
+        var product = await db.Products.Include(p => p.AdditionalCategories)
             .FirstOrDefaultAsync(p => p.Id == request.Id && p.TenantId == tenantId && !p.IsDeleted, ct)
             ?? throw new KeyNotFoundException("El producto no existe.");
         await ProductRules.ValidateCategoryAsync(db, tenantId, request.CategoryId, ct);
+        var additionalIds = product.AdditionalCategories.Select(c => c.CategoryId).ToList();
+        await ProductRules.ValidateAdditionalCategoriesAsync(db, tenantId, request.CategoryId, additionalIds, ct);
         product.CategoryId = request.CategoryId;
+        ProductRules.SetAdditionalCategories(db, product, additionalIds);
         product.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
     }

@@ -18,6 +18,7 @@ public class CatalogsDbContext : DbContext, ICatalogsDbContext
     public DbSet<CatStoreSettings> StoreSettings => Set<CatStoreSettings>();
     public DbSet<CatCategory> Categories => Set<CatCategory>();
     public DbSet<CatProduct> Products => Set<CatProduct>();
+    public DbSet<CatProductCategory> ProductCategories => Set<CatProductCategory>();
     public DbSet<CatProductImage> ProductImages => Set<CatProductImage>();
     public DbSet<CatProductVariant> ProductVariants => Set<CatProductVariant>();
     public DbSet<CatBanner> Banners => Set<CatBanner>();
@@ -73,6 +74,18 @@ public class CatalogsDbContext : DbContext, ICatalogsDbContext
             e.Ignore(x => x.IsSoldOut);
             e.HasIndex(x => new { x.TenantId, x.IsDeleted, x.Status });
             e.HasIndex(x => new { x.TenantId, x.CategoryId });
+        });
+
+        modelBuilder.Entity<CatProductCategory>(e =>
+        {
+            e.ToTable("Cat_ProductCategories");
+            e.HasKey(x => new { x.ProductId, x.CategoryId });
+            e.Property(x => x.TenantId).HasMaxLength(64);
+            e.HasOne(x => x.Product).WithMany(p => p.AdditionalCategories)
+                .HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<CatCategory>().WithMany()
+                .HasForeignKey(x => x.CategoryId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.TenantId, x.CategoryId, x.ProductId });
         });
 
         modelBuilder.Entity<CatProductImage>(e =>
@@ -153,6 +166,7 @@ public class CatalogsDbContext : DbContext, ICatalogsDbContext
         modelBuilder.Entity<CatStoreSettings>().HasQueryFilter(x => x.TenantId == _userService.TenantId);
         modelBuilder.Entity<CatCategory>().HasQueryFilter(x => x.TenantId == _userService.TenantId);
         modelBuilder.Entity<CatProduct>().HasQueryFilter(x => x.TenantId == _userService.TenantId);
+        modelBuilder.Entity<CatProductCategory>().HasQueryFilter(x => x.TenantId == _userService.TenantId);
         modelBuilder.Entity<CatProductImage>().HasQueryFilter(x => x.TenantId == _userService.TenantId);
         modelBuilder.Entity<CatProductVariant>().HasQueryFilter(x => x.TenantId == _userService.TenantId);
         modelBuilder.Entity<CatBanner>().HasQueryFilter(x => x.TenantId == _userService.TenantId);
