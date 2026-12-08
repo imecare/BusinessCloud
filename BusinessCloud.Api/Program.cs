@@ -239,7 +239,8 @@ try
                     "https://stapp-bcloud-payments.azurestaticapps.net",
                     "https://jolly-sky-02a51ec10.7.azurestaticapps.net",
                     "https://bazares.bcloud.com.mx",
-                    "https://white-dune-081b9a710.7.azurestaticapps.net")
+                    "https://white-dune-081b9a710.7.azurestaticapps.net",
+                    "https://gray-sea-025e9d410.7.azurestaticapps.net")
                 .AllowAnyHeader()
                 .AllowAnyMethod()
                 .AllowCredentials();
