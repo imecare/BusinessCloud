@@ -20,7 +20,8 @@ public class JwtTokenService
         _identityDb = identityDb;
     }
 
-    public async Task<string> GenerateTokenAsync(ApplicationUser user, bool persistentSession = false)
+    public async Task<string> GenerateTokenAsync(ApplicationUser user, bool persistentSession = false,
+        DateTime? expiresAtUtc = null, CancellationToken cancellationToken = default)
     {
         var claims = new List<Claim>
         {
@@ -49,7 +50,7 @@ public class JwtTokenService
         var modules = await _identityDb.TenantModules
             .Where(tm => tm.TenantId == user.TenantId && tm.IsActive)
             .Select(tm => tm.Module)
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var module in modules)
         {
@@ -65,12 +66,15 @@ public class JwtTokenService
         var webExpireMinutes = _config.GetValue<int>("Jwt:ExpireMinutes");
         var appExpireMinutes = _config.GetValue<int?>("Jwt:AppExpireMinutes") ?? webExpireMinutes;
         var expireMinutes = persistentSession ? appExpireMinutes : webExpireMinutes;
+        var expires = DateTime.UtcNow.AddMinutes(expireMinutes);
+        if (expiresAtUtc.HasValue && expiresAtUtc.Value < expires)
+            expires = expiresAtUtc.Value;
 
         var token = new JwtSecurityToken(
             issuer: _config["Jwt:Issuer"],
             audience: _config["Jwt:Audience"],
             claims: claims,
-            expires: DateTime.UtcNow.AddMinutes(expireMinutes),
+            expires: expires,
             signingCredentials: creds
         );
 

@@ -148,6 +148,8 @@ try
     builder.Services.AddMemoryCache();
 
     builder.Services.AddScoped<JwtTokenService>();
+    builder.Services.AddSingleton(TimeProvider.System);
+    builder.Services.AddScoped<BusinessCloud.Application.Auth.Interfaces.IAppSwitchService, AppSwitchService>();
 
     // WhatsApp Cloud API (Meta) + verificación OTP para operaciones sensibles de usuarios
     builder.Services.Configure<BusinessCloud.Infrastructure.Common.Options.WhatsAppOptions>(

@@ -1,5 +1,40 @@
 @BusinessCloud.Api_HostAddress = http://localhost:5136
 
+### Aplicaciones contratadas disponibles para el administrador actual (200; [] sin acceso a ambos)
+@appSwitchToken = REPLACE_WITH_COMPANY_SUPERADMIN_TOKEN
+GET {{BusinessCloud.Api_HostAddress}}/api/Auth/app-switch/apps
+Authorization: Bearer {{appSwitchToken}}
+Accept: application/json
+
+### Generar acceso de Payments a la administracion del catalogo (200; 403 si no tiene acceso)
+POST {{BusinessCloud.Api_HostAddress}}/api/Auth/app-switch
+Authorization: Bearer {{appSwitchToken}}
+Content-Type: application/json
+
+{
+  "targetModule": "Catalogs"
+}
+
+### Canjear SIN Authorization: copiar solo el codigo del fragmento de la URL anterior
+@appSwitchCode = REPLACE_WITH_FRESH_ONE_TIME_CODE
+POST {{BusinessCloud.Api_HostAddress}}/api/Auth/app-switch/redeem
+Content-Type: application/json
+
+{
+  "code": "{{appSwitchCode}}",
+  "targetModule": "Catalogs"
+}
+
+### Repetir el canje anterior devuelve 403. Destino incorrecto, codigo vencido o permisos revocados: 403.
+### Regreso desde la administracion del catalogo a Payments
+POST {{BusinessCloud.Api_HostAddress}}/api/Auth/app-switch
+Authorization: Bearer {{appSwitchToken}}
+Content-Type: application/json
+
+{
+  "targetModule": "Payments"
+}
+
 ### Lo mas nuevo: hasta 30 productos publicos, ordenados por ultima alta o edicion (GET anonimo)
 @catalogSlug = REPLACE_WITH_EXISTING_CATALOG_SLUG
 ### PWA por empresa: origen del frontend, no de la API. Tambien admite HTTPS en produccion.
