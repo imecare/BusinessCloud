@@ -56,7 +56,7 @@ public class AppSwitchServiceTests
     private static string Code(string url) => new Uri(url).Fragment["#code=".Length..];
 
     [Theory]
-    [InlineData("Catalogs", "https://catalogos.bcloud.com.mx/admin/auth/switch")]
+    [InlineData("Catalogs", "https://catalog.bcloud.com.mx/admin/auth/switch")]
     [InlineData("Payments", "https://payments.bcloud.com.mx/auth/switch")]
     public async Task Switch_PersistsAcrossContexts_PreservesIdentityAndExpiry_AndCannotBeReused(
         string target, string expectedCallback)

@@ -149,7 +149,7 @@ public sealed class AppSwitchService(
             SystemModules.Payments => environment.IsDevelopment()
                 ? "http://localhost:5173" : "https://payments.bcloud.com.mx",
             SystemModules.Catalogs => environment.IsDevelopment()
-                ? "http://localhost:5175" : "https://catalogos.bcloud.com.mx",
+                ? "http://localhost:5175" : "https://catalog.bcloud.com.mx",
             _ => throw new ArgumentException("Aplicacion de destino no valida.")
         };
         var configured = configuration[$"AppSwitch:{module}Url"] ?? fallback;
