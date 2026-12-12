@@ -99,9 +99,10 @@ public class BzaComprobantesController(ISender mediator) : ControllerBase
     /// </summary>
     [HttpPost("{token}/upload")]
     [RequestSizeLimit(60_000_000)]
+    [Consumes("multipart/form-data")]
     public async Task<ActionResult<UploadClosureProofResultDto>> Upload(
         string token,
-        [FromForm] List<IFormFile> files,
+        List<IFormFile> files,
         [FromForm] string? justification = null,
         [FromForm] int? paymentMethod = null,
         [FromForm] string? reference = null,

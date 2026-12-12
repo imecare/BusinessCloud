@@ -147,9 +147,10 @@ public class BzaTotalsController(ISender mediator) : ControllerBase
     /// </summary>
     [HttpPost("totals/{totalId:int}/manual-validate")]
     [RequestSizeLimit(60_000_000)]
+    [Consumes("multipart/form-data")]
     public async Task<ActionResult<ManualValidateClosureTotalResultDto>> ManualValidate(
         int totalId,
-        [FromForm] List<IFormFile>? files = null,
+        List<IFormFile>? files = null,
         [FromForm] string? note = null)
     {
         var incoming = (files ?? new List<IFormFile>())
@@ -285,9 +286,10 @@ public class BzaTotalsController(ISender mediator) : ControllerBase
     /// <summary>Sube una o varias fotos del pedido empacado para un cliente del cierre.</summary>
     [HttpPost("totals/{totalId:int}/packed-photos")]
     [RequestSizeLimit(60_000_000)]
+    [Consumes("multipart/form-data")]
     public async Task<ActionResult<UploadPackedOrderPhotosResultDto>> UploadPackedOrderPhotos(
         int totalId,
-        [FromForm] List<IFormFile> files)
+        List<IFormFile> files)
     {
         var incoming = (files ?? [])
             .Where(file => file is not null && file.Length > 0)
@@ -342,9 +344,10 @@ public class BzaTotalsController(ISender mediator) : ControllerBase
     /// </summary>
     [HttpPost("{id:int}/delivery-proofs")]
     [RequestSizeLimit(60_000_000)]
+    [Consumes("multipart/form-data")]
     public async Task<ActionResult<UploadDeliveryProofResultDto>> UploadDeliveryProofs(
         int id,
-        [FromForm] List<IFormFile> files,
+        List<IFormFile> files,
         [FromForm] int? collectorGroupId = null)
     {
         var incoming = (files ?? new List<IFormFile>())

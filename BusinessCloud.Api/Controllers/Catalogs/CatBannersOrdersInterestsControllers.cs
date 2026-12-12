@@ -25,8 +25,9 @@ public class CatBannersController(ISender mediator) : ControllerBase
 
     [HttpPost]
     [RequestSizeLimit(6_000_000)]
+    [Consumes("multipart/form-data")]
     public async Task<ActionResult<BannerDto>> Create(
-        [FromForm] IFormFile file, [FromForm] string? title, [FromForm] int? linkCategoryId)
+        IFormFile file, [FromForm] string? title, [FromForm] int? linkCategoryId)
     {
         if (file is null || file.Length == 0) return BadRequest(new { message = "Debes adjuntar una imagen." });
         await using var stream = file.OpenReadStream();
