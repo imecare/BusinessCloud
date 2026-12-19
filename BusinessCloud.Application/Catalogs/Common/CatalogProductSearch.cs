@@ -21,11 +21,22 @@ public static class CatalogProductSearch
         {
             var categoryIds = categories?
                 .Where(c => c.Name.ToLowerInvariant().Replace(" ", string.Empty).Contains(term))
-                .Select(c => c.Id).ToArray() ?? [];
+                .Select(c => c.Id).ToHashSet() ?? [];
+            var parents = categoryIds.ToHashSet();
+            while (categories is not null && parents.Count > 0)
+            {
+                var children = categories
+                    .Where(c => c.ParentId is { } parent && parents.Contains(parent))
+                    .Select(c => c.Id)
+                    .Where(categoryIds.Add)
+                    .ToHashSet();
+                parents = children;
+            }
+            var matchingCategoryIds = categoryIds.ToArray();
             query = query.Where(p => p.Name.ToLower().Replace(" ", string.Empty).Contains(term)
                 || (p.Description != null && p.Description.ToLower().Replace(" ", string.Empty).Contains(term))
-                || (p.CategoryId != null && categoryIds.Contains(p.CategoryId.Value))
-                || p.AdditionalCategories.Any(c => c.TenantId == p.TenantId && categoryIds.Contains(c.CategoryId)));
+                || (p.CategoryId != null && matchingCategoryIds.Contains(p.CategoryId.Value))
+                || p.AdditionalCategories.Any(c => c.TenantId == p.TenantId && matchingCategoryIds.Contains(c.CategoryId)));
         }
 
         return query;

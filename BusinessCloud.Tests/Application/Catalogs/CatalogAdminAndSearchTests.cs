@@ -1172,6 +1172,11 @@ public class CatalogAdminAndSearchTests
         var byCategoryName = await handler.Handle(new GetPublicProductsQuery(Slug, "blusas", null, null, 1, 24), default);
         Assert.Equal("Blusa floral", Assert.Single(byCategoryName.Items).Name);
 
+        var byParentCategoryName = await handler.Handle(new GetPublicProductsQuery(Slug, "ropa", null, null, 1, 24), default);
+        Assert.Equal(2, byParentCategoryName.Total);
+        Assert.Contains(byParentCategoryName.Items, item => item.Name == "Blusa floral");
+        Assert.Contains(byParentCategoryName.Items, item => item.Name == "Pantalón mezclilla");
+
         var hidden = await handler.Handle(new GetPublicProductsQuery(Slug, "secreto", null, null, 1, 24), default);
         Assert.Empty(hidden.Items);
     }
