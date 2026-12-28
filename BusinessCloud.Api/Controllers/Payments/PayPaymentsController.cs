@@ -3,6 +3,7 @@ using BusinessCloud.Application.Payments.Commands.RegisterPayment;
 using BusinessCloud.Application.Payments.Commands.UpdatePayment;
 using BusinessCloud.Application.Payments.Dtos;
 using BusinessCloud.Application.Payments.Queries.GetAllPayments;
+using BusinessCloud.Application.Payments.Queries.GetMonthlyPayments;
 using BusinessCloud.Application.Payments.Queries.GetPaymentsBySale;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -30,6 +31,17 @@ public class PayPaymentsController : ControllerBase
     public async Task<IActionResult> GetAll(CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new GetAllPaymentsQuery(), cancellationToken);
+        return Ok(result);
+    }
+
+    [Authorize(Policy = "SuperAdmin")]
+    [HttpGet("monthly")]
+    public async Task<IActionResult> GetMonthly([FromQuery] int year, [FromQuery] int month, CancellationToken cancellationToken)
+    {
+        if (year is < 2000 or > 2100 || month is < 1 or > 12)
+            return BadRequest(new { success = false, message = "Mes o año no válido." });
+
+        var result = await _mediator.Send(new GetMonthlyPaymentsQuery(year, month), cancellationToken);
         return Ok(result);
     }
 
