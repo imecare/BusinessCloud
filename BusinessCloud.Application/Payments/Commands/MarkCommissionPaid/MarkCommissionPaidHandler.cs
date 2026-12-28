@@ -25,8 +25,8 @@ public class MarkCommissionPaidHandler : IRequestHandler<MarkCommissionPaidComma
         if (sale is null)
             return new MarkCommissionPaidResult { Success = false, Message = "Venta no encontrada." };
 
-        if (sale.CommissionAmount <= 0)
-            return new MarkCommissionPaidResult { Success = false, Message = "Esta venta no tiene comisi?n asignada." };
+        if (sale.CommissionAmount < 0)
+            return new MarkCommissionPaidResult { Success = false, Message = "La comisión no puede ser negativa." };
 
         if (request.Paid)
         {

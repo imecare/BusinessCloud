@@ -32,14 +32,17 @@ public class SalesCommissionPaymentTests
     };
 
     [Theory]
-    [InlineData("Pagado por transferencia.\nReferencia de prueba.")]
-    [InlineData(null)]
-    public async Task Pago_expone_nota_y_fecha_guardadas_en_ventas_de_admin_y_comisionista(string? note)
+    [InlineData(10, "Pagado por transferencia.\nReferencia de prueba.")]
+    [InlineData(0, "Comisión compensada.")]
+    [InlineData(10, null)]
+    public async Task Pago_expone_nota_y_fecha_guardadas_en_ventas_de_admin_y_comisionista(decimal amount, string? note)
     {
         using var db = PaymentsContextFactory.Create();
         db.Customers.Add(new Customer { Id = 1, Name = "Cliente", LastName = "Prueba" });
         db.Sellers.Add(new Seller { Id = 10, Name = "Vendedor", LastName = "Prueba" });
-        db.Sales.Add(PaidSale(1));
+        var sale = PaidSale(1);
+        sale.CommissionAmount = amount;
+        db.Sales.Add(sale);
         await db.SaveChangesAsync();
         var user = CurrentUser();
         var mongo = new Mock<IMongoContext>();
@@ -56,6 +59,8 @@ public class SalesCommissionPaymentTests
 
         var admin = Assert.Single(await new GetAllSalesQueryHandler(db).Handle(new GetAllSalesQuery(), default));
         var mine = Assert.Single(await new GetMySalesQueryHandler(db, user.Object).Handle(new GetMySalesQuery(), default));
+        Assert.True(admin.IsCommissionPaid);
+        Assert.True(mine.IsCommissionPaid);
         Assert.Equal(saved.CommissionPaidAt, admin.CommissionPaidAt);
         Assert.Equal(saved.CommissionPaidAt, mine.CommissionPaidAt);
         Assert.Equal(note, admin.CommissionPaymentNote);
@@ -71,6 +76,28 @@ public class SalesCommissionPaymentTests
         Assert.Null(mine.CommissionPaidAt);
         Assert.Null(admin.CommissionPaymentNote);
         Assert.Null(mine.CommissionPaymentNote);
+    }
+
+    [Fact]
+    public async Task Comision_cero_no_se_paga_si_la_venta_no_esta_liquidada()
+    {
+        using var db = PaymentsContextFactory.Create();
+        var sale = PaidSale(1);
+        sale.IsPaid = false;
+        sale.CommissionAmount = 0;
+        db.Sales.Add(sale);
+        await db.SaveChangesAsync();
+        var mongo = new Mock<IMongoContext>();
+        var handler = new MarkCommissionPaidHandler(db, CurrentUser().Object, mongo.Object);
+
+        var result = await handler.Handle(new MarkCommissionPaidCommand(1, true, "Nota"), default);
+
+        Assert.False(result.Success);
+        db.ChangeTracker.Clear();
+        var saved = await db.Sales.SingleAsync();
+        Assert.False(saved.IsCommissionPaid);
+        Assert.Null(saved.CommissionPaidAt);
+        Assert.Null(saved.CommissionPaymentNote);
     }
 
     [Fact]
